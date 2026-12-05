@@ -6,11 +6,20 @@ import json
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .http import open_url
 
 API = "https://api.github.com"
+
+
+RunKey = tuple[str, int, int]
+
+
+@dataclass(frozen=True)
+class Job:
+    name: str
+    status: str
 
 
 @dataclass
@@ -28,6 +37,11 @@ class Run:
     title: str
     created: datetime | None = None
     attempt: int = 1
+    jobs: tuple[Job, ...] | None = None
+
+    @property
+    def key(self) -> RunKey:
+        return self.repo, self.id, self.attempt
 
     @property
     def active(self) -> bool:
@@ -36,6 +50,18 @@ class Run:
     @property
     def failed(self) -> bool:
         return self.conclusion in ("failure", "timed_out", "startup_failure")
+
+
+def run_order(run: Run) -> tuple[datetime, int]:
+    return run.created or run.started or datetime.min.replace(tzinfo=timezone.utc), run.id
+
+
+def active_run(runs, hidden=()) -> Run | None:
+    return max(
+        (run for run in runs if run.active and run.key not in hidden),
+        key=lambda run: (run.status == "in_progress", run_order(run)),
+        default=None,
+    )
 
 
 class GitHubError(Exception):
@@ -114,8 +140,11 @@ class GitHubClient:
                 return repos
             page += 1
 
-    def runs(self, repo: str, per_page: int = 6) -> list[Run]:
-        data = self._get(f"/repos/{repo}/actions/runs?per_page={per_page}")
+    def runs(self, repo: str, per_page: int = 10, *, status: str | None = None) -> list[Run]:
+        path = f"/repos/{repo}/actions/runs?per_page={per_page}"
+        if status is not None:
+            path += f"&status={status}"
+        data = self._get(path)
         out = []
         for r in data.get("workflow_runs", []):
             out.append(
@@ -136,3 +165,18 @@ class GitHubClient:
                 )
             )
         return out
+
+
+    def active_jobs(self, run: Run) -> tuple[Job, ...]:
+        path = f"/repos/{run.repo}/actions/runs/{run.id}/attempts/{run.attempt}/jobs"
+        jobs = []
+        page = 1
+        per_page = 100
+        while True:
+            data = self._get(f"{path}?per_page={per_page}&page={page}")
+            batch = data.get("jobs", [])
+            jobs.extend(Job(job["name"], job["status"]) for job in batch
+                        if job["status"] != "completed" and job.get("name"))
+            if len(batch) < per_page or page * per_page >= data.get("total_count", float("inf")):
+                return tuple(jobs)
+            page += 1

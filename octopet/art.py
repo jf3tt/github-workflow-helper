@@ -14,6 +14,12 @@ SKINS = {
     "classic": ("Classic Octocat", "classic-octocat-sprites.png", Qt.SmoothTransformation),
     "gopher": ("Go Gopher", "go-gopher-sprites.png", Qt.SmoothTransformation),
 }
+PIANO_SHEETS = {
+    "pixel": "pixel-piano-sprites.png",
+    "classic": "classic-piano-sprites.png",
+}
+PIANO_FRAMES = 4
+
 FRAMES = {
     "auth": ((0, 0), (1, 0), 3.8, 0.16),
     "sleep": ((2, 0), (3, 0), 1.1, 0.9),
@@ -37,6 +43,18 @@ class ArtStore:
                     self.images[skin, mood, frame] = sheet.copy(
                         column * frame_size, row * frame_size, frame_size, frame_size
                     )
+
+        for skin, filename in PIANO_SHEETS.items():
+            sheet = QImage(str(ASSETS / filename))
+            size = sheet.width() // 2
+            if size and sheet.width() == sheet.height() == 2 * size:
+                for frame in range(PIANO_FRAMES):
+                    self.images[skin, "piano", frame] = sheet.copy(
+                        frame % 2 * size, frame // 2 * size, size, size
+                    )
+
+    def has_piano(self, skin: str) -> bool:
+        return (skin, "piano", 0) in self.images
 
     def available(self, skin: str) -> bool:
         return (skin, "idle", 0) in self.images

@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from .art import ArtStore
 
 CELEBRATION_SECONDS = 2.25
-EFFECT_MOODS = ("running", "success", "failure", "sleep")
+EFFECT_MOODS = ("piano", "running", "success", "failure", "sleep")
 
 
 def pose(mood: str, elapsed: float, art: ArtStore) -> tuple[str, int]:
@@ -31,7 +31,21 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
     painter.scale(size, size)
     painter.setPen(Qt.NoPen)
 
-    if mood == "running":
+    if mood == "piano":
+        for i in range(2):
+            phase = (elapsed / 1.35 + i * 0.5) % 1
+            color = QColor(("#a4aaff", "#e3b341")[i])
+            color.setAlphaF(0.92 * math.sin(math.pi * phase))
+            x = 0.55 + i * 0.12 + 0.07 * phase
+            y = 0.38 - phase * 0.25
+            painter.setBrush(color)
+            painter.drawEllipse(QPointF(x, y), 0.023, 0.016)
+            painter.setPen(QPen(color, 0.014, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(QPointF(x + 0.018, y), QPointF(x + 0.018, y - 0.075))
+            painter.drawLine(QPointF(x + 0.018, y - 0.075), QPointF(x + 0.051, y - 0.057))
+            painter.setPen(Qt.NoPen)
+
+    elif mood == "running":
         lead = int(elapsed * 7) % 3
         for i in range(3):
             color = QColor("#e3b341")

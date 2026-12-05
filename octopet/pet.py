@@ -36,9 +36,9 @@ from PySide6.QtWidgets import (
 
 from . import __version__, auth, sprites, ui, updater
 from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, paint_effect, pose
-from .art import DEFAULT_SKIN, SKINS, ArtStore
+from .art import DEFAULT_SKIN, PIANO_FRAMES, SKINS, ArtStore
 from .config import Config, config_path, resolve_token
-from .github import AuthRequired, GitHubClient, GitHubError, Run
+from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, run_order
 
 
 PET_SIZES = {
@@ -65,6 +65,7 @@ class Poller(QObject):
         self._stop = False
         self._client = GitHubClient()
         self._login = ""
+        self.hidden_runs: frozenset[RunKey] = frozenset()
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
     def start(self):
@@ -106,11 +107,24 @@ class Poller(QObject):
                     watched = self._client.recent_repos(self.cfg.auto_repos) if token else []
                 for repo in watched or []:
                     try:
-                        batches[repo] = self._client.runs(repo)
+                        runs = self._client.runs(repo)
+                        batches[repo] = runs
+                        if token and not any(run.status == "in_progress" for run in runs):
+                            # A long-running workflow may be older than the latest page.
+                            older = self._client.runs(repo, status="in_progress")
+                            known = {run.key for run in runs}
+                            runs.extend(run for run in older if run.key not in known)
                     except AuthRequired:
                         raise
                     except GitHubError as e:
                         error = str(e)
+                current = active_run((run for batch in batches.values() for run in batch), self.hidden_runs)
+                if current is not None and self.cfg.notify:
+                    try:
+                        current.jobs = self._client.active_jobs(current)
+                    except GitHubError:
+                        # Keep reporting the run when job details are unavailable.
+                        pass
             except AuthRequired as e:
                 self._login, error = "", str(e)
             except GitHubError as e:
@@ -329,10 +343,6 @@ def run_state(run: Run) -> tuple[int, str, str | None]:
     return run.attempt, run.status, run.conclusion
 
 
-def run_order(run: Run) -> tuple[datetime, int]:
-    return run.created or run.started or datetime.min.replace(tzinfo=timezone.utc), run.id
-
-
 class RunTransitions:
     def __init__(self):
         self._states: dict[str, dict[int, tuple[int, str, str | None]]] = {}
@@ -437,7 +447,10 @@ class DesktopPet(QLabel):
 
     def _render_frame(self):
         elapsed = time.monotonic() - self._started
-        key = pose(self._mood, elapsed, self._art) if self._cfg.animate_pet else (self._mood, 0)
+        if self._mood == "running" and self._art.has_piano(self._cfg.pet_skin):
+            key = ("piano", int(elapsed * 6) % PIANO_FRAMES if self._cfg.animate_pet else 0)
+        else:
+            key = pose(self._mood, elapsed, self._art) if self._cfg.animate_pet else (self._mood, 0)
         frame = key[1]
         if key == self._displayed:
             return
@@ -468,7 +481,8 @@ class DesktopPet(QLabel):
         super().paintEvent(event)
         if self._cfg.animate_pet:
             painter = QPainter(self)
-            paint_effect(painter, self._mood, time.monotonic() - self._started, self.width())
+            effect = "piano" if self._displayed and self._displayed[0] == "piano" else self._mood
+            paint_effect(painter, effect, time.monotonic() - self._started, self.width())
             painter.end()
 
     def hideEvent(self, event):
@@ -507,7 +521,7 @@ class DesktopPet(QLabel):
 class StatusToast(QWidget):
     dismissed = Signal()
 
-    def __init__(self, art: ArtStore, cfg: Config):
+    def __init__(self, art: ArtStore, cfg: Config, *, live: bool = False):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         if sys.platform == "darwin":
@@ -515,7 +529,8 @@ class StatusToast(QWidget):
         self.setWindowTitle("Octopet")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setFixedSize(284, 70)
+        self._live = live
+        self.setFixedSize(284, 94 if live else 70)
         self._dark = ui.dark_mode()
         self._apply_theme()
         outer = QVBoxLayout(self)
@@ -539,6 +554,10 @@ class StatusToast(QWidget):
         self.status.setWordWrap(False)
         labels.addWidget(self.name)
         labels.addWidget(self.status)
+        self.job = ui.heading("", "jobName")
+        self.job.setWordWrap(False)
+        self.job.setVisible(live)
+        labels.addWidget(self.job)
         layout.addLayout(labels, 1)
         close = QToolButton()
         close.setText("×")
@@ -552,6 +571,7 @@ class StatusToast(QWidget):
         self._mood = "idle"
         self._url = ""
         self._pet: QWidget | None = None
+        self._lower_card: QWidget | None = None
         self._remaining = 0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -573,12 +593,15 @@ class StatusToast(QWidget):
             QToolButton:focus {{ border: 2px solid {accent}; }}
         """)
 
-    def set_anchor(self, pet: QWidget):
+    def set_anchor(self, pet: QWidget, lower_card: QWidget | None = None):
         self._pet = pet
         pet.installEventFilter(self)
+        if lower_card is not None:
+            self._lower_card = lower_card
+            lower_card.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if watched is self._pet and self.isVisible() and event.type() in (
+        if watched in (self._pet, self._lower_card) and self.isVisible() and event.type() in (
             QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide
         ):
             self._reposition.start(0)
@@ -586,14 +609,19 @@ class StatusToast(QWidget):
 
     def _place(self):
         pet = self._pet if self._pet is not None and self._pet.isVisible() else None
-        if pet is not None:
-            screen = QGuiApplication.screenAt(pet.frameGeometry().center()) or pet.screen()
-        else:
+        lower = self._lower_card if self._lower_card is not None and self._lower_card.isVisible() else None
+        anchor = pet or lower
+        if anchor is None:
             screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        self.move(ui.toast_position(screen.availableGeometry(), self.size(),
-                                    pet.frameGeometry() if pet is not None else None))
+            self.move(ui.toast_position(screen.availableGeometry(), self.size()))
+            return
+        rect = anchor.frameGeometry()
+        if lower is not None and lower is not anchor:
+            rect = rect.united(lower.frameGeometry())
+        screen = QGuiApplication.screenAt(anchor.frameGeometry().center()) or anchor.screen()
+        self.move(ui.toast_position(screen.availableGeometry(), self.size(), rect))
 
-    def present(self, run: Run, old_status: str | None):
+    def present(self, run: Run, old_status: str | None = None):
         if self._dark != ui.dark_mode():
             self._dark = ui.dark_mode()
             self._apply_theme()
@@ -618,17 +646,36 @@ class StatusToast(QWidget):
         if not ui.dark_mode():
             color = {"failure": "#a22433", "success": "#246539", "running": "#815100", "idle": "#4b5a70"}[mood]
         self.status.setStyleSheet(f"color:{color}; font-weight:600")
-        self.setAccessibleName(f"{name}: {transition}")
+        details = ""
+        if self._live:
+            if run.jobs is None:
+                details = "Job details unavailable"
+            else:
+                running = [job.name for job in run.jobs if job.status == "in_progress"]
+                names = running or [job.name for job in run.jobs]
+                if names:
+                    details = ("Job: " if running else "Waiting: ") + names[0]
+                    if len(names) > 1:
+                        details += f" +{len(names) - 1}"
+                else:
+                    details = "Waiting for a job"
+                self.job.setToolTip("\n".join(names))
+            self.job.setText(self.job.fontMetrics().elidedText(details, Qt.ElideRight, 180))
+            if run.jobs is None:
+                self.job.setToolTip("")
+        self.setAccessibleName(f"{name}: {transition}. {details}".rstrip())
         self.setAccessibleDescription("Open the workflow run on GitHub.")
         self._mood = mood
         self.refresh_skin()
         self._url = run.url
         self.setCursor(Qt.PointingHandCursor if self._url else Qt.ArrowCursor)
         self._place()
-        self._remaining = 5500
-        self._timer.start(self._remaining)
-        self.show()
-        self.raise_()
+        if not self._live:
+            self._remaining = 5500
+            self._timer.start(self._remaining)
+        if not self.isVisible():
+            self.show()
+            self.raise_()
         if self.underMouse():
             self._pause()
 
@@ -663,17 +710,21 @@ class StatusToast(QWidget):
         if art is not None:
             self.icon.setPixmap(QPixmap.fromImage(art))
 
-    def dismiss(self):
+    def hide_card(self):
         self._remaining = 0
         self._timer.stop()
         self._reposition.stop()
         self.hide()
+
+    def dismiss(self):
+        self.hide_card()
         self.dismissed.emit()
 
     def _open(self):
         if self._url:
             webbrowser.open(self._url)
-            self.dismiss()
+            if not self._live:
+                self.dismiss()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -843,6 +894,9 @@ class Octopet(QObject):
         self.cfg = cfg
         self._transitions = RunTransitions()
         self._pending = deque()
+        self._active_by_repo: dict[str, list[Run]] = {}
+        self._hidden_active: set[RunKey] = set()
+        self._displayed_active: Run | None = None
         self._watched: list[str] = []
         self._login = ""
         self._signed_in = False
@@ -862,6 +916,8 @@ class Octopet(QObject):
         sprites.paint_pet(painter, 2, 2, 2)
         painter.end()
         icon = QIcon(icon_pixels)
+        self.live_toast = StatusToast(self._art, cfg, live=True)
+        self.live_toast.dismissed.connect(self._dismiss_live)
         self.toast = StatusToast(self._art, cfg)
         self.toast.dismissed.connect(self._next_toast)
         self.poller = Poller(cfg)
@@ -876,7 +932,8 @@ class Octopet(QObject):
         self.tray.setToolTip("Octopet")
         self.tray.activated.connect(self._tray_activated)
         self.pet = DesktopPet(self._art, cfg, self.menu)
-        self.toast.set_anchor(self.pet)
+        self.live_toast.set_anchor(self.pet)
+        self.toast.set_anchor(self.pet, self.live_toast)
         self._has_tray = QSystemTrayIcon.isSystemTrayAvailable()
         if self._has_tray:
             self.tray.show()
@@ -896,14 +953,26 @@ class Octopet(QObject):
         if login != self._login:
             self._transitions = RunTransitions()
             self._pending.clear()
-            self.toast.dismiss()
+            self._active_by_repo.clear()
+            self._hidden_active.clear()
+            self.poller.hidden_runs = frozenset()
+            self.toast.hide_card()
+            self._refresh_live()
         self._login, self._signed_in = login, signed_in
         if watched is not None:
             self._watched = watched
             self._transitions.retain(watched)
         self.tray.setToolTip(f"Octopet — {error}" if error else f"Octopet — {len(self._watched)} watched")
+        if watched is not None:
+            self._active_by_repo = {repo: runs for repo, runs in self._active_by_repo.items() if repo in watched}
+        for repo, runs in batches.items():
+            self._active_by_repo[repo] = [run for run in runs if run.active]
+            self._hidden_active.difference_update(run.key for run in runs if not run.active)
+        self.poller.hidden_runs = frozenset(self._hidden_active)
         runs = [run for repo_runs in batches.values() for run in repo_runs]
-        latest = max(runs, key=run_order, default=None)
+        latest = active_run(run for group in self._active_by_repo.values() for run in group)
+        if latest is None:
+            latest = max(runs, key=run_order, default=None)
         if latest is None:
             mood = "sleep" if error else "idle" if signed_in else "auth"
         elif latest.active:
@@ -918,8 +987,29 @@ class Octopet(QObject):
         for repo, runs in batches.items():
             changes = self._transitions.changes(repo, runs)
             if self.cfg.notify:
-                self._pending.extend(changes)
+                self._pending.extend(change for change in changes if not change[0].active)
+        self._refresh_live()
         self._next_toast()
+
+    def _refresh_live(self):
+        chosen = None
+        if self.cfg.notify:
+            chosen = active_run((run for group in self._active_by_repo.values() for run in group),
+                                self._hidden_active)
+        if chosen != self._displayed_active:
+            self._displayed_active = chosen
+            if chosen is None:
+                self.live_toast.hide_card()
+            else:
+                self.live_toast.present(chosen)
+
+    def _dismiss_live(self):
+        if self._displayed_active is not None:
+            self._hidden_active.add(self._displayed_active.key)
+            self.poller.hidden_runs = frozenset(self._hidden_active)
+            self._refresh_live()
+            if self._displayed_active is not None:
+                self.poller.refresh()
 
     def _next_toast(self):
         if self._pending and not self.toast.isVisible():
@@ -970,6 +1060,7 @@ class Octopet(QObject):
         self.cfg.pet_skin = skin
         self.pet.refresh_appearance()
         self.toast.refresh_skin()
+        self.live_toast.refresh_skin()
         if self._settings is not None:
             self._settings.refresh_preview()
         self.cfg.save()
@@ -1035,7 +1126,10 @@ class Octopet(QObject):
         self.cfg.save()
         if not enabled:
             self._pending.clear()
-            self.toast.dismiss()
+            self.toast.hide_card()
+        self._refresh_live()
+        if enabled:
+            self.poller.refresh()
 
     def _sign_in(self):
         if self._login_dialog is None or not self._login_dialog.isVisible():
@@ -1076,7 +1170,10 @@ class Octopet(QObject):
             if selection(self.cfg) != old_selection:
                 self._transitions.retain(self._watched if self.cfg.use_recent_repos else self.cfg.repos)
                 self._pending.clear()
-                self.toast.dismiss()
+                self._active_by_repo = {repo: runs for repo, runs in self._active_by_repo.items()
+                                        if repo in (self._watched if self.cfg.use_recent_repos else self.cfg.repos)}
+                self.toast.hide_card()
+                self._refresh_live()
             self.poller.refresh()
         dialog.deleteLater()
 
