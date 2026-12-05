@@ -692,7 +692,8 @@ class StatusToast(QWidget):
 
 class SettingsDialog(QDialog):
     def __init__(self, app: Octopet):
-        super().__init__()
+        super().__init__(None, Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint
+                         | Qt.WindowMinimizeButtonHint | Qt.WindowCloseButtonHint)
         self.setWindowTitle("Octopet Settings")
         self.setStyleSheet(ui.window_style())
         self.setMinimumSize(370, 300)
@@ -803,11 +804,23 @@ class SettingsDialog(QDialog):
         footer.addWidget(close)
         layout.addLayout(footer)
 
-    def showEvent(self, event):
+    def present(self, screen):
         self.setStyleSheet(ui.window_style())
-        screen = self.screen().availableGeometry()
-        self.resize(min(self.width(), screen.width()), min(self.height(), screen.height() - 28))
-        super().showEvent(event)
+        area = screen.availableGeometry()
+        if not self.isVisible() or self.isMinimized() or not area.intersects(self.frameGeometry()):
+            self.resize(min(self.width(), max(370, area.width() - 24)),
+                        min(self.height(), max(300, area.height() - 54)))
+            pos = area.center() - QPoint(self.width() // 2, self.height() // 2)
+            self.move(pos)
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.requestActivate()
 
     def refresh_preview(self):
         image = self._app._art.scaled(self._app.cfg.pet_skin, "idle", 0, 62)
@@ -836,6 +849,8 @@ class Octopet(QObject):
         self._repo_dialog: RepositoryDialog | None = None
         self._login_dialog: LoginDialog | None = None
         self._settings: SettingsDialog | None = None
+        self._release_repo = updater.release_repository()
+        self._checking_updates = False
         self._art = ArtStore()
         if not isinstance(cfg.pet_skin, str) or not self._art.available(cfg.pet_skin):
             cfg.pet_skin = DEFAULT_SKIN
@@ -854,7 +869,8 @@ class Octopet(QObject):
         self.poller.repositories_loaded.connect(self._on_repositories)
         self.menu = QMenu()
         self.menu.setStyleSheet(ui.window_style())
-        self.menu.aboutToShow.connect(self._fill_menu)
+        self._create_menu()
+        self.menu.aboutToShow.connect(self._refresh_menu)
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.setContextMenu(self.menu)
         self.tray.setToolTip("Octopet")
@@ -866,8 +882,6 @@ class Octopet(QObject):
             self.tray.show()
         self.pet.setVisible(cfg.show_pet or not self._has_tray)
         self.poller.start()
-        self._release_repo = updater.release_repository()
-        self._checking_updates = False
         self._update_timer = QTimer(self)
         self._update_timer.setInterval(6 * 60 * 60 * 1000)
         self._update_timer.timeout.connect(self._check_updates)
@@ -915,27 +929,37 @@ class Octopet(QObject):
         if reason == QSystemTrayIcon.Trigger:
             self.menu.popup(QCursor.pos())
 
-    def _fill_menu(self):
-        self.menu.setStyleSheet(ui.window_style())
-        self.menu.clear()
-        self.menu.addAction("Settings…", self._show_settings)
+    def _create_menu(self):
+        self.menu.addAction("Settings…", self._queue_settings)
         self.menu.addAction("Refresh now", self.poller.refresh)
-        if self._release_repo:
-            check = self.menu.addAction("Check for updates…", lambda: self._check_updates(manual=True))
-            check.setEnabled(not self._checking_updates)
+        self._check_update_action = self.menu.addAction(
+            "Check for updates…", lambda: self._check_updates(manual=True)
+        )
         self.menu.addSeparator()
-        if self._signed_in:
-            self.menu.addAction(f"Sign out (@{self._login})", self._sign_out)
-        else:
-            self.menu.addAction("Sign in with GitHub…", self._sign_in)
+        self._account_action = self.menu.addAction("Sign in with GitHub…", self._switch_account)
         self.menu.addAction("Quit", QApplication.quit)
+
+    def _refresh_menu(self):
+        self._check_update_action.setVisible(bool(self._release_repo))
+        self._check_update_action.setEnabled(not self._checking_updates)
+        self._account_action.setText(f"Sign out (@{self._login})" if self._signed_in else "Sign in with GitHub…")
+
+    def _switch_account(self):
+        if self._signed_in:
+            self._sign_out()
+        else:
+            self._sign_in()
+
+    def _queue_settings(self):
+        self.menu.hide()
+        QTimer.singleShot(0, self._show_settings)
 
     def _show_settings(self):
         if self._settings is None:
             self._settings = SettingsDialog(self)
-        self._settings.show()
-        self._settings.raise_()
-        self._settings.activateWindow()
+            self._settings.setWindowIcon(self.tray.icon())
+        screen = QGuiApplication.screenAt(QCursor.pos()) or self.pet.screen()
+        self._settings.present(screen)
 
     def _set_animate_pet(self, enabled: bool):
         self.cfg.animate_pet = enabled
