@@ -16,6 +16,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from .http import open_url
+
 from . import __version__
 
 REPO_PATTERN = r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+"
@@ -54,7 +56,7 @@ def latest_release(repo: str, current_version: str = __version__) -> Release | N
         headers={"Accept": "application/vnd.github+json", "User-Agent": "Octopet-Updater"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with open_url(request, timeout=15) as response:
             metadata = json.load(response)
     except urllib.error.HTTPError as error:
         if error.code == 404:
@@ -82,7 +84,7 @@ def download(release: Release, target: Path) -> Path:
     size = 0
     try:
         request = urllib.request.Request(release.url, headers={"User-Agent": "Octopet-Updater"})
-        with urllib.request.urlopen(request, timeout=30) as source, (stage / "update.exe").open("xb") as destination:
+        with open_url(request, timeout=30) as source, (stage / "update.exe").open("xb") as destination:
             while chunk := source.read(128 * 1024):
                 size += len(chunk)
                 if size > release.size:

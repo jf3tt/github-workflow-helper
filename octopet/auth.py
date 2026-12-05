@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
+from .http import open_url
+
 try:
     from ._client_id import CLIENT_ID as BUILTIN_CLIENT_ID
 except ImportError:  # pragma: no cover
@@ -52,7 +54,7 @@ def _post(url: str, fields: dict) -> dict:
     req.add_header("Accept", "application/json")
     req.add_header("User-Agent", "octopet-desktop-pet")
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with open_url(req, timeout=20) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
         try:

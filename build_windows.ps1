@@ -23,7 +23,7 @@ if (-not (Test-Path .venv-win)) {
 }
 $python = ".\.venv-win\Scripts\python.exe"
 & $python -m pip install --quiet --upgrade pip
-& $python -m pip install --quiet "PySide6-Essentials>=6.5" keyring pyinstaller
+& $python -m pip install --quiet "PySide6-Essentials>=6.5" keyring pyinstaller 'truststore>=0.10; python_version >= "3.10"'
 if ($LASTEXITCODE) { throw "pip install failed" }
 
 # Only QtCore/QtGui/QtWidgets are used; drop the rest to keep the exe small.

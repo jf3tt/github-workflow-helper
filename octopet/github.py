@@ -8,6 +8,8 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 
+from .http import open_url
+
 API = "https://api.github.com"
 
 
@@ -68,7 +70,7 @@ class GitHubClient:
         if url in self._etag:
             req.add_header("If-None-Match", self._etag[url])
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with open_url(req, timeout=15) as resp:
                 self._note_rate(resp.headers)
                 data = json.loads(resp.read().decode("utf-8"))
                 if resp.headers.get("ETag"):

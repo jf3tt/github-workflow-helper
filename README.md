@@ -33,6 +33,8 @@ The portable `octopet.exe` includes Python, Qt, and keyring. To start it with Wi
 
 Release builds check for a newer stable GitHub release after startup and every six hours. Octopet checks the downloaded file's size and SHA-256 against GitHub's release metadata before replacing the executable and restarting. The previous executable is kept in an `.octopet-update-*` folder beside the current one. The app needs write access to its folder.
 
+If an older build reports a TLS certificate error, close it and replace its executable once with the file from the [latest release](https://github.com/jf3tt/github-workflow-helper/releases/latest). Windows release builds from v0.2.2 use the native certificate store for GitHub connections.
+
 Use **Automatic updates** to change the setting or **Check for updates…** to check immediately. Update errors are recorded in `updates.log` beside `config.json`.
 
 ## Build and publish
