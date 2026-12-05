@@ -29,7 +29,8 @@ class Config:
     # Actions of private repos; use "" if you only watch public repos.
     scope: str = "repo"
     poll_seconds: int = 20
-    scale: int = 4
+    pet_skin: str = "pixel"
+    pet_size: int = 80
     notify: bool = True
     auto_update: bool = True
     show_pet: bool = True

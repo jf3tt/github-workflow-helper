@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "octopet"
-version = "0.2.3"
+version = "0.2.4"
 description = "Animated desktop pet octocat that watches GitHub Actions runs"
 requires-python = ">=3.9"
 dependencies = [
@@ -20,4 +20,4 @@ octopet = "octopet.pet:main"
 packages = ["octopet"]
 
 [tool.setuptools.package-data]
-octopet = ["assets/octocat-sprites.png"]
+octopet = ["assets/*-sprites.png"]

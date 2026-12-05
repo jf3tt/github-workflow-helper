@@ -10,6 +10,12 @@ Open **Watched repositories…** from the Octopet tray menu. Turn off automatic 
 
 The same menu lets you refresh immediately, switch notifications on or off, sign in, and check for updates.
 
+## Desktop pet appearance
+
+Open **Skin** to choose **Pixel Octocat**, **Classic Octocat**, or **Go Gopher**. **Size** offers 56, 80, 112, and 144 px. The desktop pet updates immediately and remembers both settings. Notifications use the selected character at their usual compact size.
+
+The Go Gopher skin is an animated adaptation of the [Go gopher designed by Renée French](https://go.dev/blog/gopher), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Sign in to GitHub
 
 In the tray menu, select **Sign in with GitHub…**. Octopet uses the [OAuth device flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow). It copies a one-time code and opens the GitHub verification page. Enter the code and approve the requested permissions.
@@ -79,6 +85,8 @@ Example `config.json`:
   "poll_seconds": 20,
   "notify": true,
   "show_pet": true,
+  "pet_skin": "pixel",
+  "pet_size": 80,
   "auto_update": true
 }
 ```

@@ -12,7 +12,7 @@ import time
 import webbrowser
 
 from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QActionGroup, QCursor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -32,9 +32,17 @@ from PySide6.QtWidgets import (
 )
 
 from . import auth, sprites, updater
-from .art import ArtStore
+from .art import DEFAULT_SKIN, SKINS, ArtStore
 from .config import Config, config_path, resolve_token
 from .github import AuthRequired, GitHubClient, GitHubError, Run
+
+
+PET_SIZES = {
+    56: "Small",
+    80: "Medium",
+    112: "Large",
+    144: "Extra large",
+}
 
 
 def selection(cfg: Config) -> tuple[bool, tuple[str, ...]]:
@@ -353,8 +361,6 @@ class RunTransitions:
 class DesktopPet(QLabel):
     """An animated desktop sprite with access to the tray menu."""
 
-    SIZE = 80
-
     def __init__(self, art: ArtStore, cfg: Config, menu: QMenu):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Octopet")
@@ -363,7 +369,7 @@ class DesktopPet(QLabel):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
-        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setFixedSize(cfg.pet_size, cfg.pet_size)
         self._art, self._cfg, self._menu = art, cfg, menu
         self._mood = "idle"
         self._started = time.monotonic()
@@ -387,6 +393,23 @@ class DesktopPet(QLabel):
         screen = QGuiApplication.primaryScreen().availableGeometry()
         self.move(screen.right() - self.width() - 10, screen.bottom() - self.height() - 86)
 
+    def _remember_position(self, position: QPoint, screen):
+        area = screen.availableGeometry()
+        self.move(max(area.left(), min(position.x(), area.right() - self.width() + 1)),
+                  max(area.top(), min(position.y(), area.bottom() - self.height() + 1)))
+        self._cfg.x, self._cfg.y = self.x(), self.y()
+
+    def refresh_appearance(self):
+        size = self._cfg.pet_size
+        if size != self.width():
+            old_screen = self.screen()
+            offset = (self.width() - size) // 2
+            self.setFixedSize(size, size)
+            self._remember_position(self.pos() + QPoint(offset, offset), old_screen)
+        self._frames.clear()
+        self._displayed = None
+        self._render_frame()
+
     def set_mood(self, mood: str):
         if mood != self._mood:
             self._mood = mood
@@ -399,14 +422,17 @@ class DesktopPet(QLabel):
         if key == self._displayed:
             return
         if key not in self._frames:
-            image = self._art.get(*key)
+            image = self._art.scaled(self._cfg.pet_skin, *key, self.width())
             if image is not None:
-                pixmap = QPixmap.fromImage(image.scaled(self.size(), Qt.KeepAspectRatio, Qt.FastTransformation))
+                pixmap = QPixmap.fromImage(image)
             else:
                 pixmap = QPixmap(self.size())
                 pixmap.fill(Qt.transparent)
                 painter = QPainter(pixmap)
-                sprites.paint_pet(painter, 14, 15, 2, tentacle_frame=frame)
+                pixel = self.width() / 36
+                sprites.paint_pet(painter, (self.width() - sprites.GRID_W * pixel) / 2,
+                                  (self.height() - sprites.GRID_H * pixel) / 2, pixel,
+                                  tentacle_frame=frame)
                 painter.end()
             self._frames[key] = pixmap
         self.setPixmap(self._frames[key])
@@ -441,10 +467,7 @@ class DesktopPet(QLabel):
         self._press = None
         if self._dragging:
             screen = QGuiApplication.screenAt(event.globalPosition().toPoint()) or self.screen()
-            area = screen.availableGeometry()
-            self.move(max(area.left(), min(self.x(), area.right() - self.width() + 1)),
-                      max(area.top(), min(self.y(), area.bottom() - self.height() + 1)))
-            self._cfg.x, self._cfg.y = self.x(), self.y()
+            self._remember_position(self.pos(), screen)
             self._cfg.save()
         else:
             self._menu.popup(event.globalPosition().toPoint())
@@ -456,7 +479,7 @@ class DesktopPet(QLabel):
 class StatusToast(QWidget):
     dismissed = Signal()
 
-    def __init__(self, art: ArtStore):
+    def __init__(self, art: ArtStore, cfg: Config):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         if sys.platform == "darwin":
@@ -481,6 +504,8 @@ class StatusToast(QWidget):
         labels.addWidget(self.status)
         layout.addLayout(labels, 1)
         self._art = art
+        self._cfg = cfg
+        self._mood = "idle"
         self._url = ""
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -505,9 +530,8 @@ class StatusToast(QWidget):
         else:
             mood, color = "idle", "#b1bac4"
         self.status.setStyleSheet(f"color:{color}")
-        art = self._art.get(mood, 0)
-        if art is not None:
-            self.icon.setPixmap(QPixmap.fromImage(art.scaled(36, 36, Qt.KeepAspectRatio)))
+        self._mood = mood
+        self.refresh_skin()
         self._url = run.url
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         corner = screen.availableGeometry().bottomRight()
@@ -515,6 +539,11 @@ class StatusToast(QWidget):
         self.show()
         self.raise_()
         self._timer.start(5500)
+
+    def refresh_skin(self):
+        art = self._art.scaled(self._cfg.pet_skin, self._mood, 0, 36)
+        if art is not None:
+            self.icon.setPixmap(QPixmap.fromImage(art))
 
     def dismiss(self):
         self._timer.stop()
@@ -540,14 +569,18 @@ class Octopet(QObject):
         self._signed_in = False
         self._repo_dialog: RepositoryDialog | None = None
         self._login_dialog: LoginDialog | None = None
-        art = ArtStore()
+        self._art = ArtStore()
+        if not isinstance(cfg.pet_skin, str) or not self._art.available(cfg.pet_skin):
+            cfg.pet_skin = DEFAULT_SKIN
+        if type(cfg.pet_size) is not int or cfg.pet_size not in PET_SIZES:
+            cfg.pet_size = 80
         icon_pixels = QPixmap(56, 52)
         icon_pixels.fill(Qt.transparent)
         painter = QPainter(icon_pixels)
         sprites.paint_pet(painter, 2, 2, 2)
         painter.end()
         icon = QIcon(icon_pixels)
-        self.toast = StatusToast(art)
+        self.toast = StatusToast(self._art, cfg)
         self.toast.dismissed.connect(self._next_toast)
         self.poller = Poller(cfg)
         self.poller.updated.connect(self._on_update)
@@ -558,7 +591,7 @@ class Octopet(QObject):
         self.tray.setContextMenu(self.menu)
         self.tray.setToolTip("Octopet")
         self.tray.activated.connect(self._tray_activated)
-        self.pet = DesktopPet(art, cfg, self.menu)
+        self.pet = DesktopPet(self._art, cfg, self.menu)
         self._has_tray = QSystemTrayIcon.isSystemTrayAvailable()
         if self._has_tray:
             self.tray.show()
@@ -622,6 +655,27 @@ class Octopet(QObject):
         visible.setChecked(self.pet.isVisible())
         visible.setEnabled(self._has_tray)
         visible.toggled.connect(self._set_pet_visible)
+        skin_menu = self.menu.addMenu("Skin")
+        skin_menu.setToolTipsVisible(True)
+        skins = QActionGroup(skin_menu)
+        for skin, (label, _, _) in SKINS.items():
+            action = skin_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.cfg.pet_skin == skin)
+            action.setEnabled(self._art.available(skin))
+            if skin == "gopher":
+                action.setToolTip("Go Gopher by Renée French (CC BY 4.0). Animated adaptation.")
+            skins.addAction(action)
+            action.triggered.connect(lambda _checked, skin=skin: self._set_skin(skin))
+
+        size_menu = self.menu.addMenu("Size")
+        sizes = QActionGroup(size_menu)
+        for size, label in PET_SIZES.items():
+            action = size_menu.addAction(f"{label} ({size} px)")
+            action.setCheckable(True)
+            action.setChecked(self.cfg.pet_size == size)
+            sizes.addAction(action)
+            action.triggered.connect(lambda _checked, size=size: self._set_size(size))
         toggle = self.menu.addAction("Notifications")
         toggle.setCheckable(True)
         toggle.setChecked(self.cfg.notify)
@@ -641,6 +695,17 @@ class Octopet(QObject):
         else:
             self.menu.addAction("Sign in with GitHub…", self._sign_in)
         self.menu.addAction("Quit", QApplication.quit)
+
+    def _set_skin(self, skin: str):
+        self.cfg.pet_skin = skin
+        self.pet.refresh_appearance()
+        self.toast.refresh_skin()
+        self.cfg.save()
+
+    def _set_size(self, size: int):
+        self.cfg.pet_size = size
+        self.pet.refresh_appearance()
+        self.cfg.save()
 
     def _set_pet_visible(self, enabled: bool):
         self.cfg.show_pet = enabled

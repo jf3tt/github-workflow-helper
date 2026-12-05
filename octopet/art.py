@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
-SPRITE_SHEET = Path(__file__).resolve().parent / "assets" / "octocat-sprites.png"
-FRAME_SIZE = 144
+ASSETS = Path(__file__).resolve().parent / "assets"
+DEFAULT_SKIN = "pixel"
+SKINS = {
+    "pixel": ("Pixel Octocat", "octocat-sprites.png", Qt.FastTransformation),
+    "classic": ("Classic Octocat", "classic-octocat-sprites.png", Qt.SmoothTransformation),
+    "gopher": ("Go Gopher", "go-gopher-sprites.png", Qt.SmoothTransformation),
+}
 FRAMES = {
     "auth": ((0, 0), (1, 0), 3.8, 0.16),
     "sleep": ((2, 0), (3, 0), 1.1, 0.9),
@@ -20,18 +26,29 @@ FRAMES = {
 
 class ArtStore:
     def __init__(self):
-        self.images: dict[tuple[str, int], QImage] = {}
-        sheet = QImage(str(SPRITE_SHEET))
-        if sheet.width() == 4 * FRAME_SIZE and sheet.height() == 3 * FRAME_SIZE:
+        self.images: dict[tuple[str, str, int], QImage] = {}
+        for skin, (_, filename, _) in SKINS.items():
+            sheet = QImage(str(ASSETS / filename))
+            frame_size = sheet.width() // 4
+            if not frame_size or sheet.width() != 4 * frame_size or sheet.height() != 3 * frame_size:
+                continue
             for mood, (first, second, _, _) in FRAMES.items():
                 for frame, (column, row) in enumerate((first, second)):
-                    self.images[mood, frame] = sheet.copy(
-                        column * FRAME_SIZE, row * FRAME_SIZE, FRAME_SIZE, FRAME_SIZE
+                    self.images[skin, mood, frame] = sheet.copy(
+                        column * frame_size, row * frame_size, frame_size, frame_size
                     )
+
+    def available(self, skin: str) -> bool:
+        return (skin, "idle", 0) in self.images
 
     def frame(self, mood: str, elapsed: float) -> int:
         _, _, first_duration, second_duration = FRAMES[mood]
         return int(elapsed % (first_duration + second_duration) >= first_duration)
 
-    def get(self, mood: str, frame: int) -> QImage | None:
-        return self.images.get((mood, frame))
+    def scaled(self, skin: str, mood: str, frame: int, size: int) -> QImage | None:
+        if not self.available(skin):
+            skin = DEFAULT_SKIN
+        image = self.images.get((skin, mood, frame))
+        if image is None:
+            return None
+        return image.scaled(size, size, Qt.KeepAspectRatio, SKINS[skin][2])

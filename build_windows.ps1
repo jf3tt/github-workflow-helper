@@ -39,7 +39,7 @@ if ($ReleaseRepo) {
 }
 & $python -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name octopet --icon assets\octopet.ico `
-    --add-data "octopet/assets/octocat-sprites.png:octopet/assets" `
+    --add-data "octopet/assets/*-sprites.png:octopet/assets" `
     --hidden-import keyring.backends.Windows `
     @excludes @releaseData octopet\__main__.py
 if ($LASTEXITCODE) { throw "pyinstaller failed" }

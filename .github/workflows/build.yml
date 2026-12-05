@@ -33,7 +33,7 @@ jobs:
       - if: runner.os != 'Windows'
         run: |
           pip install . pyinstaller
-          pyinstaller --noconfirm --windowed --onefile --name octopet --add-data "octopet/assets/octocat-sprites.png:octopet/assets" octopet/__main__.py
+          pyinstaller --noconfirm --windowed --onefile --name octopet --add-data "octopet/assets/*-sprites.png:octopet/assets" octopet/__main__.py
       - uses: actions/upload-artifact@v4
         with:
           name: octopet-${{ matrix.os }}
