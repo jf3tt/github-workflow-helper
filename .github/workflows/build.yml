@@ -1,0 +1,59 @@
+name: build
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Windows'
+        env:
+          OCTOPET_CLIENT_ID: ${{ vars.OCTOPET_CLIENT_ID }}
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = python -c "from octopet import __version__; print(__version__)"
+            if ($env:GITHUB_REF_NAME -cne "v$version") {
+              throw "Tag must match the application version v$version"
+            }
+          }
+          .\build_windows.ps1 -ClientId "$env:OCTOPET_CLIENT_ID" -ReleaseRepo "$env:GITHUB_REPOSITORY"
+        shell: pwsh
+      - if: runner.os != 'Windows'
+        run: |
+          pip install . pyinstaller
+          pyinstaller --noconfirm --windowed --onefile --name octopet --add-data "octopet/assets/octocat-sprites.png:octopet/assets" octopet/__main__.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopet-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: octopet-windows-latest
+          path: release
+      - name: Publish Windows executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" release/octopet.exe
+          --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
