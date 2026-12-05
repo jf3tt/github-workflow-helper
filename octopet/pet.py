@@ -8,9 +8,10 @@ import re
 import shutil
 import sys
 import threading
+import time
 import webbrowser
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -349,6 +350,109 @@ class RunTransitions:
         return changes
 
 
+class DesktopPet(QLabel):
+    """An animated desktop sprite with access to the tray menu."""
+
+    SIZE = 80
+
+    def __init__(self, art: ArtStore, cfg: Config, menu: QMenu):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setWindowTitle("Octopet")
+        self.setAccessibleName("Octopet desktop pet")
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        if sys.platform == "darwin":
+            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self._art, self._cfg, self._menu = art, cfg, menu
+        self._mood = "idle"
+        self._started = time.monotonic()
+        self._press: QPoint | None = None
+        self._origin = QPoint()
+        self._dragging = False
+        self._displayed: tuple[str, int] | None = None
+        self._frames: dict[tuple[str, int], QPixmap] = {}
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self._render_frame)
+        self._restore_position()
+
+    def _restore_position(self):
+        if self._cfg.x is not None and self._cfg.y is not None:
+            pos = QPoint(self._cfg.x, self._cfg.y)
+            if any(screen.availableGeometry().contains(QRect(pos, self.size()))
+                   for screen in QGuiApplication.screens()):
+                self.move(pos)
+                return
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self.move(screen.right() - self.width() - 10, screen.bottom() - self.height() - 86)
+
+    def set_mood(self, mood: str):
+        if mood != self._mood:
+            self._mood = mood
+            self._started = time.monotonic()
+            self._render_frame()
+
+    def _render_frame(self):
+        frame = self._art.frame(self._mood, time.monotonic() - self._started)
+        key = (self._mood, frame)
+        if key == self._displayed:
+            return
+        if key not in self._frames:
+            image = self._art.get(*key)
+            if image is not None:
+                pixmap = QPixmap.fromImage(image.scaled(self.size(), Qt.KeepAspectRatio, Qt.FastTransformation))
+            else:
+                pixmap = QPixmap(self.size())
+                pixmap.fill(Qt.transparent)
+                painter = QPainter(pixmap)
+                sprites.paint_pet(painter, 14, 15, 2, tentacle_frame=frame)
+                painter.end()
+            self._frames[key] = pixmap
+        self.setPixmap(self._frames[key])
+        self._displayed = key
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._render_frame()
+        self._timer.start()
+
+    def hideEvent(self, event):
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._press = event.globalPosition().toPoint()
+            self._origin = self.pos()
+            self._dragging = False
+
+    def mouseMoveEvent(self, event):
+        if self._press is None or not event.buttons() & Qt.LeftButton:
+            return
+        delta = event.globalPosition().toPoint() - self._press
+        if self._dragging or delta.manhattanLength() >= QApplication.startDragDistance():
+            self._dragging = True
+            self.move(self._origin + delta)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton or self._press is None:
+            return
+        self._press = None
+        if self._dragging:
+            screen = QGuiApplication.screenAt(event.globalPosition().toPoint()) or self.screen()
+            area = screen.availableGeometry()
+            self.move(max(area.left(), min(self.x(), area.right() - self.width() + 1)),
+                      max(area.top(), min(self.y(), area.bottom() - self.height() + 1)))
+            self._cfg.x, self._cfg.y = self.x(), self.y()
+            self._cfg.save()
+        else:
+            self._menu.popup(event.globalPosition().toPoint())
+
+    def contextMenuEvent(self, event):
+        self._menu.popup(event.globalPos())
+
+
 class StatusToast(QWidget):
     dismissed = Signal()
 
@@ -454,15 +558,11 @@ class Octopet(QObject):
         self.tray.setContextMenu(self.menu)
         self.tray.setToolTip("Octopet")
         self.tray.activated.connect(self._tray_activated)
-        self.menu_button = QPushButton("☰")
-        self.menu_button.setWindowTitle("Octopet")
-        self.menu_button.setWindowFlags(Qt.Tool | Qt.WindowStaysOnTopHint)
-        self.menu_button.setFixedSize(32, 26)
-        self.menu_button.setMenu(self.menu)
-        if QSystemTrayIcon.isSystemTrayAvailable():
+        self.pet = DesktopPet(art, cfg, self.menu)
+        self._has_tray = QSystemTrayIcon.isSystemTrayAvailable()
+        if self._has_tray:
             self.tray.show()
-        else:
-            self.menu_button.show()
+        self.pet.setVisible(cfg.show_pet or not self._has_tray)
         self.poller.start()
         self._release_repo = updater.release_repository()
         self._checking_updates = False
@@ -486,6 +586,19 @@ class Octopet(QObject):
             self._watched = watched
             self._transitions.retain(watched)
         self.tray.setToolTip(f"Octopet — {error}" if error else f"Octopet — {len(self._watched)} watched")
+        runs = [run for repo_runs in batches.values() for run in repo_runs]
+        latest = max(runs, key=run_order, default=None)
+        if latest is None:
+            mood = "sleep" if error else "idle" if signed_in else "auth"
+        elif latest.active:
+            mood = "running"
+        elif latest.failed or latest.conclusion == "action_required":
+            mood = "failure"
+        elif latest.conclusion == "success":
+            mood = "success"
+        else:
+            mood = "idle"
+        self.pet.set_mood(mood)
         for repo, runs in batches.items():
             changes = self._transitions.changes(repo, runs)
             if self.cfg.notify:
@@ -504,6 +617,11 @@ class Octopet(QObject):
         self.menu.clear()
         self.menu.addAction("Watched repositories…", self._choose_repositories)
         self.menu.addAction("Refresh now", self.poller.refresh)
+        visible = self.menu.addAction("Show desktop pet")
+        visible.setCheckable(True)
+        visible.setChecked(self.pet.isVisible())
+        visible.setEnabled(self._has_tray)
+        visible.toggled.connect(self._set_pet_visible)
         toggle = self.menu.addAction("Notifications")
         toggle.setCheckable(True)
         toggle.setChecked(self.cfg.notify)
@@ -523,6 +641,11 @@ class Octopet(QObject):
         else:
             self.menu.addAction("Sign in with GitHub…", self._sign_in)
         self.menu.addAction("Quit", QApplication.quit)
+
+    def _set_pet_visible(self, enabled: bool):
+        self.cfg.show_pet = enabled
+        self.pet.setVisible(enabled)
+        self.cfg.save()
 
     def _set_auto_update(self, enabled: bool):
         self.cfg.auto_update = enabled

@@ -32,6 +32,7 @@ class Config:
     scale: int = 4
     notify: bool = True
     auto_update: bool = True
+    show_pet: bool = True
     x: int | None = None
     y: int | None = None
 

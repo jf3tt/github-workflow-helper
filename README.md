@@ -6,7 +6,7 @@ Octopet watches GitHub Actions in the background. When a workflow run changes st
 
 ## Choose repositories
 
-Open **Watched repositories…** from the Octopet tray menu. Turn off automatic selection to choose repositories by checkbox, filter the list, or add a repository as `owner/repository`. Save an empty manual list to pause monitoring. On systems without a tray, use the ☰ button.
+Open **Watched repositories…** from the Octopet tray menu. Turn off automatic selection to choose repositories by checkbox, filter the list, or add a repository as `owner/repository`. Save an empty manual list to pause monitoring. You can also click the desktop pet to open the same menu. Drag the pet to move it, or toggle **Show desktop pet** from the tray to hide it. On systems without a tray, the pet stays visible so the menu is accessible.
 
 The same menu lets you refresh immediately, switch notifications on or off, sign in, and check for updates.
 
@@ -78,6 +78,7 @@ Example `config.json`:
   "scope": "repo",
   "poll_seconds": 20,
   "notify": true,
+  "show_pet": true,
   "auto_update": true
 }
 ```
