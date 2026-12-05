@@ -12,12 +12,15 @@ import time
 import webbrowser
 
 from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QActionGroup, QCursor, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -31,7 +34,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import auth, sprites, updater
+from . import __version__, auth, sprites, updater
+from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, paint_effect, pose
 from .art import DEFAULT_SKIN, SKINS, ArtStore
 from .config import Config, config_path, resolve_token
 from .github import AuthRequired, GitHubClient, GitHubError, Run
@@ -380,7 +384,7 @@ class DesktopPet(QLabel):
         self._frames: dict[tuple[str, int], QPixmap] = {}
         self._timer = QTimer(self)
         self._timer.setInterval(50)
-        self._timer.timeout.connect(self._render_frame)
+        self._timer.timeout.connect(self._tick)
         self._restore_position()
 
     def _restore_position(self):
@@ -416,9 +420,25 @@ class DesktopPet(QLabel):
             self._started = time.monotonic()
             self._render_frame()
 
+    def set_animation(self, enabled: bool):
+        self._started = time.monotonic()
+        self._timer.stop()
+        if enabled and self.isVisible():
+            self._timer.start()
+        self._render_frame()
+        self.update()
+
+    def _tick(self):
+        self._render_frame()
+        if self._mood in EFFECT_MOODS and (
+            self._mood != "success" or time.monotonic() - self._started < CELEBRATION_SECONDS + 0.15
+        ):
+            self.update()
+
     def _render_frame(self):
-        frame = self._art.frame(self._mood, time.monotonic() - self._started)
-        key = (self._mood, frame)
+        elapsed = time.monotonic() - self._started
+        key = pose(self._mood, elapsed, self._art) if self._cfg.animate_pet else (self._mood, 0)
+        frame = key[1]
         if key == self._displayed:
             return
         if key not in self._frames:
@@ -441,7 +461,15 @@ class DesktopPet(QLabel):
     def showEvent(self, event):
         super().showEvent(event)
         self._render_frame()
-        self._timer.start()
+        if self._cfg.animate_pet:
+            self._timer.start()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._cfg.animate_pet:
+            painter = QPainter(self)
+            paint_effect(painter, self._mood, time.monotonic() - self._started, self.width())
+            painter.end()
 
     def hideEvent(self, event):
         self._timer.stop()
@@ -556,6 +584,96 @@ class StatusToast(QWidget):
             self.dismiss()
 
 
+class SettingsDialog(QDialog):
+    def __init__(self, app: Octopet):
+        super().__init__()
+        self.setWindowTitle("Octopet Settings")
+        self.setMinimumWidth(360)
+        cfg = app.cfg
+        layout = QVBoxLayout(self)
+
+        appearance = QGroupBox("Appearance")
+        form = QFormLayout(appearance)
+        skin = QComboBox()
+        for key, (label, _, _) in SKINS.items():
+            if app._art.available(key):
+                skin.addItem(label, key)
+                if key == "gopher":
+                    skin.setItemData(skin.count() - 1, "Go Gopher by Renée French (CC BY 4.0).", Qt.ToolTipRole)
+        index = skin.findData(cfg.pet_skin)
+        if index >= 0:
+            skin.setCurrentIndex(index)
+        skin.setEnabled(skin.count() > 0)
+        skin.currentIndexChanged.connect(lambda: app._set_skin(skin.currentData()))
+        form.addRow("Skin", skin)
+
+        size = QComboBox()
+        for pixels, label in PET_SIZES.items():
+            size.addItem(f"{label} ({pixels} px)", pixels)
+        size.setCurrentIndex(size.findData(cfg.pet_size))
+        size.currentIndexChanged.connect(lambda: app._set_size(size.currentData()))
+        form.addRow("Size", size)
+
+        visible = QCheckBox("Show desktop pet")
+        visible.setChecked(app.pet.isVisible())
+        visible.setEnabled(app._has_tray)
+        visible.toggled.connect(app._set_pet_visible)
+        form.addRow(visible)
+
+        animate = QCheckBox("Animate desktop pet")
+        animate.setChecked(cfg.animate_pet)
+        animate.toggled.connect(app._set_animate_pet)
+        form.addRow(animate)
+        layout.addWidget(appearance)
+
+        monitoring = QGroupBox("Monitoring")
+        options = QVBoxLayout(monitoring)
+        repos = QPushButton("Watched repositories…")
+        repos.clicked.connect(app._choose_repositories)
+        options.addWidget(repos)
+        notifications = QCheckBox("Show workflow status notifications")
+        notifications.setChecked(cfg.notify)
+        notifications.toggled.connect(app._set_notify)
+        options.addWidget(notifications)
+        layout.addWidget(monitoring)
+
+        self.automatic = None
+        self.check = None
+        self.update_status = None
+        if app._release_repo:
+            updates = QGroupBox("Updates")
+            update_options = QVBoxLayout(updates)
+            self.automatic = QCheckBox("Install updates automatically")
+            self.automatic.setChecked(cfg.auto_update)
+            self.automatic.toggled.connect(app._set_auto_update)
+            update_options.addWidget(self.automatic)
+            self.check = QPushButton("Check for updates")
+            self.check.clicked.connect(lambda: app._check_updates(manual=True))
+            update_options.addWidget(self.check)
+            self.update_status = QLabel()
+            self.update_status.setTextFormat(Qt.PlainText)
+            self.update_status.setWordWrap(True)
+            self.update_status.hide()
+            update_options.addWidget(self.update_status)
+            self.set_update_progress(app._checking_updates)
+            layout.addWidget(updates)
+
+        footer = QHBoxLayout()
+        footer.addWidget(QLabel(f"Octopet {__version__}"))
+        footer.addStretch()
+        close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.rejected.connect(self.close)
+        footer.addWidget(close)
+        layout.addLayout(footer)
+
+    def set_update_progress(self, busy: bool, message: str = ""):
+        if self.check is not None:
+            self.automatic.setEnabled(not busy)
+            self.check.setEnabled(not busy)
+            self.update_status.setText("Checking for updates…" if busy else message)
+            self.update_status.setVisible(busy or bool(message))
+
+
 class Octopet(QObject):
     update_finished = Signal(str, bool, bool)
 
@@ -569,6 +687,7 @@ class Octopet(QObject):
         self._signed_in = False
         self._repo_dialog: RepositoryDialog | None = None
         self._login_dialog: LoginDialog | None = None
+        self._settings: SettingsDialog | None = None
         self._art = ArtStore()
         if not isinstance(cfg.pet_skin, str) or not self._art.available(cfg.pet_skin):
             cfg.pet_skin = DEFAULT_SKIN
@@ -648,45 +767,9 @@ class Octopet(QObject):
 
     def _fill_menu(self):
         self.menu.clear()
-        self.menu.addAction("Watched repositories…", self._choose_repositories)
+        self.menu.addAction("Settings…", self._show_settings)
         self.menu.addAction("Refresh now", self.poller.refresh)
-        visible = self.menu.addAction("Show desktop pet")
-        visible.setCheckable(True)
-        visible.setChecked(self.pet.isVisible())
-        visible.setEnabled(self._has_tray)
-        visible.toggled.connect(self._set_pet_visible)
-        skin_menu = self.menu.addMenu("Skin")
-        skin_menu.setToolTipsVisible(True)
-        skins = QActionGroup(skin_menu)
-        for skin, (label, _, _) in SKINS.items():
-            action = skin_menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(self.cfg.pet_skin == skin)
-            action.setEnabled(self._art.available(skin))
-            if skin == "gopher":
-                action.setToolTip("Go Gopher by Renée French (CC BY 4.0). Animated adaptation.")
-            skins.addAction(action)
-            action.triggered.connect(lambda _checked, skin=skin: self._set_skin(skin))
-
-        size_menu = self.menu.addMenu("Size")
-        sizes = QActionGroup(size_menu)
-        for size, label in PET_SIZES.items():
-            action = size_menu.addAction(f"{label} ({size} px)")
-            action.setCheckable(True)
-            action.setChecked(self.cfg.pet_size == size)
-            sizes.addAction(action)
-            action.triggered.connect(lambda _checked, size=size: self._set_size(size))
-        toggle = self.menu.addAction("Notifications")
-        toggle.setCheckable(True)
-        toggle.setChecked(self.cfg.notify)
-        toggle.toggled.connect(self._set_notify)
         if self._release_repo:
-            self.menu.addSeparator()
-            automatic = self.menu.addAction("Automatic updates")
-            automatic.setCheckable(True)
-            automatic.setChecked(self.cfg.auto_update)
-            automatic.toggled.connect(self._set_auto_update)
-            automatic.setEnabled(not self._checking_updates)
             check = self.menu.addAction("Check for updates…", lambda: self._check_updates(manual=True))
             check.setEnabled(not self._checking_updates)
         self.menu.addSeparator()
@@ -695,6 +778,18 @@ class Octopet(QObject):
         else:
             self.menu.addAction("Sign in with GitHub…", self._sign_in)
         self.menu.addAction("Quit", QApplication.quit)
+
+    def _show_settings(self):
+        if self._settings is None:
+            self._settings = SettingsDialog(self)
+        self._settings.show()
+        self._settings.raise_()
+        self._settings.activateWindow()
+
+    def _set_animate_pet(self, enabled: bool):
+        self.cfg.animate_pet = enabled
+        self.pet.set_animation(enabled)
+        self.cfg.save()
 
     def _set_skin(self, skin: str):
         self.cfg.pet_skin = skin
@@ -722,6 +817,8 @@ class Octopet(QObject):
         if self._checking_updates or not self._release_repo or (not manual and not self.cfg.auto_update):
             return
         self._checking_updates = True
+        if self._settings is not None:
+            self._settings.set_update_progress(True)
         threading.Thread(target=self._download_update, args=(manual,), daemon=True).start()
 
     def _download_update(self, manual: bool):
@@ -749,9 +846,11 @@ class Octopet(QObject):
 
     def _on_update_finished(self, message: str, manual: bool, restart: bool):
         self._checking_updates = False
+        if self._settings is not None:
+            self._settings.set_update_progress(False, message if manual else "")
         if restart:
             QApplication.quit()
-        elif manual:
+        elif manual and (self._settings is None or not self._settings.isVisible()):
             QMessageBox.information(None, "Octopet", message)
 
     def _set_notify(self, enabled: bool):
@@ -776,6 +875,9 @@ class Octopet(QObject):
     def _choose_repositories(self):
         if self._repo_dialog is None:
             self._repo_dialog = RepositoryDialog(self.cfg, self._watched)
+            if self._settings is not None and self._settings.isVisible():
+                self._repo_dialog.setParent(self._settings, self._repo_dialog.windowFlags())
+                self._repo_dialog.setWindowModality(Qt.WindowModal)
             self._repo_dialog.finished.connect(self._repositories_closed)
             self._repo_dialog.show()
             self.poller.load_repositories()

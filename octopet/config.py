@@ -34,6 +34,7 @@ class Config:
     notify: bool = True
     auto_update: bool = True
     show_pet: bool = True
+    animate_pet: bool = True
     x: int | None = None
     y: int | None = None
 

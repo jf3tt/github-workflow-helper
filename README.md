@@ -6,13 +6,13 @@ Octopet watches GitHub Actions in the background. When a workflow run changes st
 
 ## Choose repositories
 
-Open **Watched repositories…** from the Octopet tray menu. Turn off automatic selection to choose repositories by checkbox, filter the list, or add a repository as `owner/repository`. Save an empty manual list to pause monitoring. You can also click the desktop pet to open the same menu. Drag the pet to move it, or toggle **Show desktop pet** from the tray to hide it. On systems without a tray, the pet stays visible so the menu is accessible.
+Open **Settings… → Watched repositories…** from the Octopet tray menu. Turn off automatic selection to choose repositories by checkbox, filter the list, or add a repository as `owner/repository`. Save an empty manual list to pause monitoring. You can also click the desktop pet to open the same menu. Drag the pet to move it, or turn off **Show desktop pet** in Settings to hide it. On systems without a tray, the pet stays visible so the menu is accessible.
 
-The same menu lets you refresh immediately, switch notifications on or off, sign in, and check for updates.
+Use the tray menu to refresh immediately, sign in, or check for updates. Settings controls workflow notifications and automatic updates.
 
 ## Desktop pet appearance
 
-Open **Skin** to choose **Pixel Octocat**, **Classic Octocat**, or **Go Gopher**. **Size** offers 56, 80, 112, and 144 px. The desktop pet updates immediately and remembers both settings. Notifications use the selected character at their usual compact size.
+In **Settings…**, use **Skin** to choose **Pixel Octocat**, **Classic Octocat**, or **Go Gopher**. **Size** offers 56, 80, 112, and 144 px. The desktop pet updates immediately and remembers both settings. Notifications use the selected character at their usual compact size. The pet glances around when idle, shows animated dots while a run is active, sparkles on success, sheds a tear on failure, and blows sleep bubbles when resting. Clear **Animate desktop pet** to keep the current status pose still.
 
 The Go Gopher skin is an animated adaptation of the [Go gopher designed by Renée French](https://go.dev/blog/gopher), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
@@ -41,7 +41,7 @@ Release builds check for a newer stable GitHub release after startup and every s
 
 If an older build reports a TLS certificate error, close it and replace its executable once with the file from the [latest release](https://github.com/jf3tt/github-workflow-helper/releases/latest). Windows release builds from v0.2.2 use the native certificate store for GitHub connections.
 
-Use **Automatic updates** to change the setting or **Check for updates…** to check immediately. Update errors are recorded in `updates.log` beside `config.json`.
+Use **Install updates automatically** in Settings to change the setting, or **Check for updates…** from the tray to check immediately. Update errors are recorded in `updates.log` beside `config.json`.
 
 ## Build and publish
 
@@ -85,6 +85,7 @@ Example `config.json`:
   "poll_seconds": 20,
   "notify": true,
   "show_pet": true,
+  "animate_pet": true,
   "pet_skin": "pixel",
   "pet_size": 80,
   "auto_update": true
