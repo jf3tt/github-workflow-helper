@@ -1,113 +1,87 @@
-# Octopet 🐙🐱
+# Octopet
 
-Octopet следит за GitHub Actions в фоне. При смене статуса появляется уведомление размером 256 × 66 с названием репозитория, workflow и новым статусом. Окно исчезает через 5,5 секунды, а клик по нему открывает запуск на GitHub. При запуске приложения и добавлении репозитория текущие статусы используются как начальная точка.
+Octopet watches GitHub Actions in the background. When a workflow run changes status, a 256 × 66 notification shows the repository, workflow, and transition. It closes after 5.5 seconds. Click it to open the run on GitHub. Runs already present when you start Octopet or add a repository serve as the starting point for future notifications.
 
-В меню значка Octopet выберите **Watched repositories…**. Отключите автоматический выбор, чтобы отметить отдельные репозитории галочками. Доступны поиск и ручное добавление через `owner/repository`. После сохранения пустой ручной список приостанавливает отслеживание. На системах без трея меню открывается кнопкой ☰.
+[Download Octopet for Windows](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe)
 
-## Вход в GitHub
+## Choose repositories
 
-Используется [OAuth Device Flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow). Чтобы войти, выберите «Sign in with GitHub…» в меню. Дальше:
+Open **Watched repositories…** from the Octopet tray menu. Turn off automatic selection to choose repositories by checkbox, filter the list, or add a repository as `owner/repository`. Save an empty manual list to pause monitoring. On systems without a tray, use the ☰ button.
 
-1. кот получает у GitHub одноразовый код, копирует его в буфер и открывает `github.com/login/device`;
-2. вы вставляете код, и GitHub показывает, какие разрешения запрашивает Octopet;
-3. после «Authorize» кот получает токен и сохраняет его в системном хранилище: Windows Credential Manager, macOS Keychain или Secret Service на Linux. Если хранилища нет, токен ляжет в файл `token` рядом с конфигом с правами 600.
+The same menu lets you refresh immediately, switch notifications on or off, sign in, and check for updates.
 
-Выйти — «Sign out» в меню. Токен из `OCTOPET_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN`, если такая переменная задана, имеет приоритет (для продвинутых сценариев).
+## Sign in to GitHub
 
-### Один раз: зарегистрировать OAuth App
+In the tray menu, select **Sign in with GitHub…**. Octopet uses the [OAuth device flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow). It copies a one-time code and opens the GitHub verification page. Enter the code and approve the requested permissions.
 
-Device Flow требует client id приложения. Он публичный (это не секрет), поэтому его можно вшить в exe.
+Octopet stores the token in Windows Credential Manager, macOS Keychain, or Linux Secret Service when available. Otherwise it uses a protected local file. Select **Sign out** to remove the saved token. For advanced setups, a token supplied through `OCTOPET_TOKEN`, `GITHUB_TOKEN`, or `GH_TOKEN` takes precedence, in that order.
 
-1. GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App** (или для организации: настройки организации → Developer settings).
-2. Application name: `Octopet`; Homepage URL: любой, например ссылка на этот репозиторий; Authorization callback URL: тоже любой, при Device Flow он не используется.
-3. После создания поставьте галку **Enable Device Flow** и сохраните.
-4. Скопируйте **Client ID** (вида `Ov23li…`) и сделайте одно из трёх:
-   - соберите exe с ним: `.\build_windows.ps1 -ClientId Ov23li…`;
-   - пропишите в [octopet/_client_id.py](octopet/_client_id.py);
-   - добавьте `"client_id": "Ov23li…"` в `config.json`.
+### Configure an OAuth client
 
-Разрешения задаются полем `scope` в конфиге:
+A build needs a public Client ID for device sign-in. When configuring your own client:
 
-- `"repo"` (по умолчанию) — нужен, чтобы видеть Actions приватных репозиториев. У OAuth App нет отдельного read-only scope для приватных репозиториев, поэтому GitHub покажет полный доступ к ним.
-- `""` — без scope, только публичные репозитории.
+1. In GitHub, open **Settings → Developer settings → OAuth Apps → New OAuth App**.
+2. Create an app named `Octopet`. Use the project URL as the homepage. Device flow does not use the callback URL.
+3. Enable **Device Flow** and copy the **Client ID**.
+4. Set `client_id` in `config.json`, pass `-ClientId` to the Windows build, or set the Actions repository variable `OCTOPET_CLIENT_ID` for CI builds.
 
-Если хотите строго «Actions: read-only», создайте вместо OAuth App **GitHub App**: права *Actions: Read* и *Metadata: Read*, включите *Enable Device Flow*, отключите *Expire user authorization tokens*, установите приложение на нужные репозитории. Его Client ID подставляется так же; код входа тот же.
+The default `repo` scope lets an OAuth App read Actions runs in private repositories and also grants broader repository access. An empty `scope` limits OAuth access to public repositories. For narrower private-repository permissions, use an installed GitHub App with **Actions: Read** and **Metadata: Read**, enable device flow, and use its Client ID. Disable expiring user authorization tokens if you want Octopet to keep using a saved token without signing in again.
 
-## Windows: один `octopet.exe`
+## Windows releases and updates
 
-[Скачать octopet.exe](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe) — единственный файл, около 40 МБ: Python, Qt и keyring уже внутри, ничего устанавливать не нужно. Чтобы кот стартовал вместе с Windows, положите ярлык на exe в `shell:startup` (Win+R → `shell:startup`).
+The portable `octopet.exe` includes Python, Qt, and keyring. To start it with Windows, add a shortcut to `shell:startup`.
 
-Собрать заново (PowerShell, из корня репозитория; нужен Python 3.9–3.14 через `py`):
+Release builds check for a newer stable GitHub release after startup and every six hours. Octopet checks the downloaded file's size and SHA-256 against GitHub's release metadata before replacing the executable and restarting. The previous executable is kept in an `.octopet-update-*` folder beside the current one. The app needs write access to its folder.
+
+Use **Automatic updates** to change the setting or **Check for updates…** to check immediately. Update errors are recorded in `updates.log` beside `config.json`.
+
+## Build and publish
+
+Run the Windows build from the repository root in PowerShell:
 
 ```powershell
-.\build_windows.ps1 -ClientId Ov23liXXXXXXXXXXXXXX
+.\build_windows.ps1 -ClientId YOUR_CLIENT_ID -ReleaseRepo owner/repository
 ```
 
-Скрипт создаёт `.venv-win`, ставит PySide6-Essentials, keyring и PyInstaller, выкидывает неиспользуемые модули Qt и вшивает client id и иконку `assets\octopet.ico` (её генерирует [tools/make_icon.py](tools/make_icon.py) из пиксельного спрайта).
+The script creates `.venv-win` and writes the portable build to `dist\octopet.exe`. Pass a public GitHub repository through `-ReleaseRepo` to enable updates from that repository.
 
-## Релизы и автообновление Windows
+The [build workflow](.github/workflows/build.yml) creates Windows, Linux, and macOS artifacts. To publish a Windows release, push a stable `vX.Y.Z` tag matching the application version. GitHub Actions attaches `octopet.exe` to the release and embeds the repository's address so the installed app can find subsequent releases.
 
-Тег `vX.Y.Z` запускает сборку. GitHub Actions проверяет соответствие тега версии в `octopet/__init__.py` и публикует `octopet.exe` в GitHub Releases. Для первого релиза предназначен тег `v0.2.0`. Репозиторий релизов передаётся сборке через `GITHUB_REPOSITORY`. При локальной сборке его можно указать через `-ReleaseRepo owner/repository`.
-
-Для автообновления нужен публично доступный релиз. Приложение проверяет новые стабильные версии после запуска и каждые шесть часов, сверяет скачанный файл с размером и SHA-256 из GitHub и перезапускается после замены exe. Прежний файл остаётся в папке `.octopet-update-*` рядом с программой. Для замены нужно право записи в папку с exe. Автообновление можно отключить в меню **Automatic updates**, а **Check for updates…** запускает проверку вручную. Журнал находится рядом с `config.json` в файле `updates.log`.
-
-## Запуск из исходников (любая ОС)
+## Run from source
 
 ```bash
 python -m venv .venv
-```
-
-```bash
-.venv/bin/pip install .
-```
-
-```bash
+.venv/bin/python -m pip install .
 .venv/bin/octopet
 ```
 
-## Управление
+On Windows, use the corresponding commands under `.venv\Scripts`. Auto-update is available in portable Windows release builds.
 
-- **Значок в трее** открывает меню выбора репозиториев, входа, обновления и отключения уведомлений.
-- **Клик по уведомлению** открывает соответствующий запуск на GitHub.
+## Configuration
 
-## Конфиг
+| Platform | Configuration directory |
+| --- | --- |
+| Windows | `%APPDATA%\octopet\` |
+| macOS | `~/Library/Application Support/octopet/` |
+| Linux | `~/.config/octopet/` |
 
-`config.json` лежит в:
-
-- Windows: `%APPDATA%\octopet\`
-- macOS: `~/Library/Application Support/octopet/`
-- Linux: `~/.config/octopet/`
+Example `config.json`:
 
 ```json
 {
   "repos": ["owner/repo", "owner/another"],
+  "watch_recent": false,
   "auto_repos": 5,
   "client_id": "",
   "scope": "repo",
   "poll_seconds": 20,
-  "watch_recent": false,
-  "notify": true
+  "notify": true,
+  "auto_update": true
 }
 ```
 
-При `watch_recent: true` приложение автоматически следит за `auto_repos` репозиториями с самыми свежими пушами. При `false` используется только список `repos`. С авторизацией опрос идёт каждые `poll_seconds` секунд. Запросы идут с ETag, так что неизменившиеся ответы почти не расходуют лимит.
+Set `watch_recent` to `true` to monitor the `auto_repos` repositories with the most recent pushes. With `watch_recent` set to `false`, Octopet watches the repositories listed in `repos`.
 
-## CI
+On Linux, Wayland may limit window placement. If a notification appears in the wrong place, try `QT_QPA_PLATFORM=xcb octopet` with XWayland. GNOME may require an AppIndicator extension for the tray icon.
 
-Workflow [.github/workflows/build.yml](.github/workflows/build.yml) по тегу `v*` (или вручную) собирает одиночный бинарник под Windows, Linux и macOS. Для Windows client id берётся из переменной репозитория `OCTOPET_CLIENT_ID` (Settings → Secrets and variables → Actions → Variables).
-
-## Особенности платформ
-
-- **Linux / Wayland**: Wayland не даёт приложениям держаться поверх окон и задавать свою позицию. Если уведомление не остаётся сверху или появляется не у края экрана, запустите через XWayland: `QT_QPA_PLATFORM=xcb octopet`. Для значка в трее на GNOME нужно расширение AppIndicator.
-- **macOS**: кот виден, даже когда приложение не в фокусе.
-
-## Структура
-
-- `octopet/pet.py` — компактные уведомления, меню трея, выбор репозиториев и окно входа.
-- `octopet/auth.py` — Device Flow и хранение токена.
-- `octopet/art.py` — загрузка и кеш артов Octodex.
-- `octopet/github.py` — опрос REST API Actions (stdlib).
-- `octopet/sprites.py` — пиксельный кот (запасной вариант и иконка).
-- `octopet/config.py` — конфиг.
-
-Неофициальный проект, не связан с GitHub. Octocat и арты Octodex © GitHub, Inc.
+Octopet is an independent project and is not affiliated with GitHub.
