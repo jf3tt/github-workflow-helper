@@ -1,6 +1,6 @@
 # Octopet
 
-Octopet watches GitHub Actions in the background. When a workflow run changes status, a 256 × 66 notification shows the repository, workflow, and transition. It closes after 5.5 seconds. Click it to open the run on GitHub. Runs already present when you start Octopet or add a repository serve as the starting point for future notifications.
+Octopet watches GitHub Actions in the background. When a workflow run changes status, a compact card above the desktop pet shows the repository, workflow, and transition. It follows the pet when you move it and appears below if there is no room above. Hover to pause dismissal, click the card to open the run on GitHub, or use × to dismiss it. With the pet hidden, notifications appear in the screen corner. Runs already present when you start Octopet or add a repository serve as the starting point for future notifications.
 
 [Download Octopet for Windows](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe)
 
@@ -12,7 +12,7 @@ Use the tray menu to refresh immediately, sign in, or check for updates. Setting
 
 ## Desktop pet appearance
 
-In **Settings…**, use **Skin** to choose **Pixel Octocat**, **Classic Octocat**, or **Go Gopher**. **Size** offers 56, 80, 112, and 144 px. The desktop pet updates immediately and remembers both settings. Notifications use the selected character at their usual compact size. The pet glances around when idle, shows animated dots while a run is active, sparkles on success, sheds a tear on failure, and blows sleep bubbles when resting. Clear **Animate desktop pet** to keep the current status pose still.
+The Settings window follows the system color scheme and previews the selected skin. In **Settings…**, use **Skin** to choose **Pixel Octocat**, **Classic Octocat**, or **Go Gopher**. **Size** offers 56, 80, 112, and 144 px. The desktop pet updates immediately and remembers both settings. Notifications use the selected character at their usual compact size. The pet glances around when idle, shows animated dots while a run is active, sparkles on success, sheds a tear on failure, and blows sleep bubbles when resting. Clear **Animate desktop pet** to keep the current status pose still.
 
 The Go Gopher skin is an animated adaptation of the [Go gopher designed by Renée French](https://go.dev/blog/gopher), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 

@@ -11,16 +11,14 @@ import threading
 import time
 import webbrowser
 
-from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -29,12 +27,14 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSystemTrayIcon,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from . import __version__, auth, sprites, updater
+from . import __version__, auth, sprites, ui, updater
 from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, paint_effect, pose
 from .art import DEFAULT_SKIN, SKINS, ArtStore
 from .config import Config, config_path, resolve_token
@@ -149,36 +149,27 @@ class LoginDialog(QDialog):
         self.cfg = cfg
         self.setWindowTitle("Sign in to GitHub — Octopet")
         self.setMinimumWidth(380)
-        self.setStyleSheet(
-            "QDialog{background:#0d1117;color:#e6edf3}"
-            "QLabel{color:#e6edf3;font-size:13px}"
-            "QPushButton{background:#238636;color:white;border:none;border-radius:6px;padding:7px 14px;font-weight:600}"
-            "QPushButton:hover{background:#2ea043}"
-            "QPushButton:disabled{background:#21262d;color:#6e7681}"
-            "QPushButton#secondary{background:#21262d;border:1px solid #30363d}"
-        )
+        self.setStyleSheet(ui.window_style())
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 18, 22, 18)
         lay.setSpacing(12)
+        lay.addWidget(ui.heading("Connect to GitHub"))
         self.info = QLabel("Requesting a sign-in code from GitHub…")
         self.info.setWordWrap(True)
         self.code = QLabel("")
         self.code.setAlignment(Qt.AlignCenter)
         self.code.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.code.setStyleSheet(
-            "font-family:Consolas,Menlo,monospace;font-size:30px;font-weight:700;letter-spacing:4px;"
-            "background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px"
-        )
+        self.code.setStyleSheet("font-family:Consolas,Menlo,monospace;font-size:29px;font-weight:bold;padding:9px")
         self.code.hide()
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        self.status.setStyleSheet("color:#8b949e;font-size:12px")
+        self.status.setObjectName("secondaryText")
         buttons = QHBoxLayout()
         self.open_btn = QPushButton("Copy code && open GitHub")
+        self.open_btn.setObjectName("primaryButton")
         self.open_btn.clicked.connect(self._open)
         self.open_btn.setEnabled(False)
         cancel = QPushButton("Cancel")
-        cancel.setObjectName("secondary")
         cancel.clicked.connect(self.reject)
         buttons.addStretch(1)
         buttons.addWidget(cancel)
@@ -214,7 +205,7 @@ class LoginDialog(QDialog):
             "GitHub will ask you to enter this code and then show which permissions "
             "Octopet requests. Approve them to finish signing in."
         )
-        self.status.setText(f"Waiting for approval at {uri} …")
+        self.status.setText("Waiting for approval in your browser…")
         self.open_btn.setEnabled(True)
         self._open()
         self.adjustSize()
@@ -253,24 +244,32 @@ class RepositoryDialog(QDialog):
     def __init__(self, cfg: Config, watched: list[str]):
         super().__init__(None, Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Octopet — Watched repositories")
-        self.resize(410, 430)
+        self.setStyleSheet(ui.window_style())
+        self.resize(480, 510)
         layout = QVBoxLayout(self)
-        self.recent = QCheckBox(f"Automatically watch the {cfg.auto_repos} most recently pushed repositories")
+        layout.setContentsMargins(18, 18, 18, 16)
+        layout.setSpacing(10)
+        layout.addWidget(ui.heading("Watched repositories"))
+        self.recent = ui.CheckBox(f"Automatically watch the {cfg.auto_repos} most recently pushed repositories")
         self.recent.setChecked(cfg.use_recent_repos)
         layout.addWidget(self.recent)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter repositories")
+        self.search.setPlaceholderText("Search repositories")
+        self.search.setAccessibleName("Search repositories")
         self.search.textChanged.connect(self._filter)
         layout.addWidget(self.search)
         self.repos = QListWidget()
+        self.repos.setAccessibleName("Available repositories")
         layout.addWidget(self.repos)
         self.message = QLabel("Loading repositories…")
         self.message.setTextFormat(Qt.PlainText)
         self.message.setWordWrap(True)
+        self.message.setObjectName("secondaryText")
         layout.addWidget(self.message)
         row = QHBoxLayout()
         self.manual = QLineEdit()
         self.manual.setPlaceholderText("owner/repository")
+        self.manual.setAccessibleName("Repository to add")
         self.manual.returnPressed.connect(self._add_manual)
         row.addWidget(self.manual)
         self.add = QPushButton("Add")
@@ -278,6 +277,7 @@ class RepositoryDialog(QDialog):
         row.addWidget(self.add)
         layout.addLayout(row)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setObjectName("primaryButton")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -513,42 +513,100 @@ class StatusToast(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setWindowTitle("Octopet")
-        self.setFixedSize(256, 66)
-        self.setStyleSheet("StatusToast{background:#161b22} QLabel{color:#e6edf3}")
-        self.setAttribute(Qt.WA_StyledBackground)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 5, 8, 5)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFixedSize(284, 70)
+        self._dark = ui.dark_mode()
+        self._apply_theme()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self._card = QFrame()
+        self._card.setObjectName("toastCard")
+        outer.addWidget(self._card)
+        layout = QHBoxLayout(self._card)
+        layout.setContentsMargins(10, 7, 8, 7)
+        layout.setSpacing(8)
         self.icon = QLabel()
+        self.icon.setAlignment(Qt.AlignCenter)
         self.icon.setFixedSize(36, 36)
         layout.addWidget(self.icon)
         labels = QVBoxLayout()
         labels.setSpacing(3)
-        self.name = QLabel()
-        self.name.setTextFormat(Qt.PlainText)
-        self.name.setStyleSheet("font-weight:600")
-        self.status = QLabel()
-        self.status.setTextFormat(Qt.PlainText)
+        labels.setAlignment(Qt.AlignVCenter)
+        self.name = ui.heading("", "toastTitle")
+        self.name.setWordWrap(False)
+        self.status = ui.heading("", "toastStatus")
+        self.status.setWordWrap(False)
         labels.addWidget(self.name)
         labels.addWidget(self.status)
         layout.addLayout(labels, 1)
+        close = QToolButton()
+        close.setText("×")
+        close.setAccessibleName("Dismiss notification")
+        close.setToolTip("Dismiss notification")
+        close.setFixedSize(28, 30)
+        close.clicked.connect(self.dismiss)
+        layout.addWidget(close)
         self._art = art
         self._cfg = cfg
         self._mood = "idle"
         self._url = ""
+        self._pet: QWidget | None = None
+        self._remaining = 0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.dismiss)
+        self._reposition = QTimer(self)
+        self._reposition.setSingleShot(True)
+        self._reposition.timeout.connect(self._place)
+
+    def _apply_theme(self):
+        _, card_color, text, _, edge, accent, selection_color = ui.colors()
+        self.setStyleSheet(f"""
+            QFrame#toastCard {{ background: {card_color}; border: 1px solid {edge}; border-radius: 12px; }}
+            QFrame#toastCard[keyboardFocus="true"] {{ border: 2px solid {accent}; }}
+            QLabel {{ color: {text}; background: transparent; }}
+            QLabel#toastTitle {{ font-weight: bold; font-size: 13px; }}
+            QToolButton {{ color: {text}; background: transparent; border: 1px solid transparent;
+                           border-radius: 6px; font-size: 19px; }}
+            QToolButton:hover {{ background: {selection_color}; }}
+            QToolButton:focus {{ border: 2px solid {accent}; }}
+        """)
+
+    def set_anchor(self, pet: QWidget):
+        self._pet = pet
+        pet.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if watched is self._pet and self.isVisible() and event.type() in (
+            QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide
+        ):
+            self._reposition.start(0)
+        return super().eventFilter(watched, event)
+
+    def _place(self):
+        pet = self._pet if self._pet is not None and self._pet.isVisible() else None
+        if pet is not None:
+            screen = QGuiApplication.screenAt(pet.frameGeometry().center()) or pet.screen()
+        else:
+            screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        self.move(ui.toast_position(screen.availableGeometry(), self.size(),
+                                    pet.frameGeometry() if pet is not None else None))
 
     def present(self, run: Run, old_status: str | None):
+        if self._dark != ui.dark_mode():
+            self._dark = ui.dark_mode()
+            self._apply_theme()
+
         def readable(status: str) -> str:
             return status.replace("_", " ").capitalize()
 
         current = readable(run.conclusion or run.status)
         transition = f"{readable(old_status)} → {current}" if old_status else current
         name = f"{run.repo.split('/')[-1]} · {run.workflow}"
-        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.ElideRight, 194))
+        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.ElideRight, 180))
         self.name.setToolTip(f"{run.repo} · {run.workflow}")
-        self.status.setText(self.status.fontMetrics().elidedText(transition, Qt.ElideRight, 194))
+        self.status.setText(self.status.fontMetrics().elidedText(transition, Qt.ElideRight, 180))
         if run.failed or run.conclusion == "action_required":
             mood, color = "failure", "#ff7b72"
         elif run.conclusion == "success":
@@ -557,16 +615,48 @@ class StatusToast(QWidget):
             mood, color = "running", "#e3b341"
         else:
             mood, color = "idle", "#b1bac4"
-        self.status.setStyleSheet(f"color:{color}")
+        if not ui.dark_mode():
+            color = {"failure": "#a22433", "success": "#246539", "running": "#815100", "idle": "#4b5a70"}[mood]
+        self.status.setStyleSheet(f"color:{color}; font-weight:600")
+        self.setAccessibleName(f"{name}: {transition}")
+        self.setAccessibleDescription("Open the workflow run on GitHub.")
         self._mood = mood
         self.refresh_skin()
         self._url = run.url
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        corner = screen.availableGeometry().bottomRight()
-        self.move(corner.x() - self.width() - 10, corner.y() - self.height() - 10)
+        self.setCursor(Qt.PointingHandCursor if self._url else Qt.ArrowCursor)
+        self._place()
+        self._remaining = 5500
+        self._timer.start(self._remaining)
         self.show()
         self.raise_()
-        self._timer.start(5500)
+        if self.underMouse():
+            self._pause()
+
+    def _pause(self):
+        if self._timer.isActive():
+            self._remaining = max(900, self._timer.remainingTime())
+            self._timer.stop()
+
+    def enterEvent(self, event):
+        self._pause()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if self.isVisible() and self._remaining:
+            self._timer.start(self._remaining)
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        self._card.setProperty("keyboardFocus", True)
+        self._card.style().unpolish(self._card)
+        self._card.style().polish(self._card)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._card.setProperty("keyboardFocus", False)
+        self._card.style().unpolish(self._card)
+        self._card.style().polish(self._card)
+        super().focusOutEvent(event)
 
     def refresh_skin(self):
         art = self._art.scaled(self._cfg.pet_skin, self._mood, 0, 36)
@@ -574,27 +664,79 @@ class StatusToast(QWidget):
             self.icon.setPixmap(QPixmap.fromImage(art))
 
     def dismiss(self):
+        self._remaining = 0
         self._timer.stop()
+        self._reposition.stop()
         self.hide()
         self.dismissed.emit()
 
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self._url:
+    def _open(self):
+        if self._url:
             webbrowser.open(self._url)
             self.dismiss()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._open()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self._open()
+        elif event.key() == Qt.Key_Escape:
+            self.dismiss()
+        else:
+            super().keyPressEvent(event)
 
 
 class SettingsDialog(QDialog):
     def __init__(self, app: Octopet):
         super().__init__()
         self.setWindowTitle("Octopet Settings")
-        self.setMinimumWidth(360)
+        self.setStyleSheet(ui.window_style())
+        self.setMinimumSize(370, 300)
+        self.resize(460, 656)
+        self._app = app
         cfg = app.cfg
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 12, 18, 12)
+        layout.setSpacing(10)
 
-        appearance = QGroupBox("Appearance")
-        form = QFormLayout(appearance)
-        skin = QComboBox()
+        scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFocusPolicy(Qt.NoFocus)
+        layout.addWidget(scroll, 1)
+        body = QWidget()
+        body.setObjectName("settingsBody")
+        scroll.setWidget(body)
+        contents = QVBoxLayout(body)
+        contents.setContentsMargins(2, 0, 4, 0)
+        contents.setSpacing(10)
+
+        header = QHBoxLayout()
+        title = QVBoxLayout()
+        title.setSpacing(4)
+        title.addWidget(ui.heading("Settings"))
+        title.addWidget(ui.heading("Changes are saved automatically.", "secondaryText"))
+        header.addLayout(title, 1)
+        self.preview = QLabel()
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setFixedSize(62, 62)
+        self.preview.setAccessibleName("Selected skin preview")
+        header.addWidget(self.preview)
+        self.refresh_preview()
+        contents.addLayout(header)
+
+        appearance = ui.section("Appearance", contents)
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(8)
+        appearance.addLayout(form)
+        skin = ui.Dropdown()
         for key, (label, _, _) in SKINS.items():
             if app._art.available(key):
                 skin.addItem(label, key)
@@ -605,66 +747,72 @@ class SettingsDialog(QDialog):
             skin.setCurrentIndex(index)
         skin.setEnabled(skin.count() > 0)
         skin.currentIndexChanged.connect(lambda: app._set_skin(skin.currentData()))
-        form.addRow("Skin", skin)
+        form.addRow("&Skin", skin)
 
-        size = QComboBox()
+        size = ui.Dropdown()
         for pixels, label in PET_SIZES.items():
             size.addItem(f"{label} ({pixels} px)", pixels)
         size.setCurrentIndex(size.findData(cfg.pet_size))
         size.currentIndexChanged.connect(lambda: app._set_size(size.currentData()))
-        form.addRow("Size", size)
+        form.addRow("Si&ze", size)
 
-        visible = QCheckBox("Show desktop pet")
+        visible = ui.CheckBox("Show desktop pet")
         visible.setChecked(app.pet.isVisible())
         visible.setEnabled(app._has_tray)
         visible.toggled.connect(app._set_pet_visible)
         form.addRow(visible)
 
-        animate = QCheckBox("Animate desktop pet")
+        animate = ui.CheckBox("Animate desktop pet")
         animate.setChecked(cfg.animate_pet)
         animate.toggled.connect(app._set_animate_pet)
         form.addRow(animate)
-        layout.addWidget(appearance)
 
-        monitoring = QGroupBox("Monitoring")
-        options = QVBoxLayout(monitoring)
+        options = ui.section("Monitoring", contents)
         repos = QPushButton("Watched repositories…")
         repos.clicked.connect(app._choose_repositories)
         options.addWidget(repos)
-        notifications = QCheckBox("Show workflow status notifications")
+        notifications = ui.CheckBox("Show workflow status notifications")
         notifications.setChecked(cfg.notify)
         notifications.toggled.connect(app._set_notify)
         options.addWidget(notifications)
-        layout.addWidget(monitoring)
 
         self.automatic = None
         self.check = None
         self.update_status = None
         if app._release_repo:
-            updates = QGroupBox("Updates")
-            update_options = QVBoxLayout(updates)
-            self.automatic = QCheckBox("Install updates automatically")
+            update_options = ui.section("Updates", contents)
+            self.automatic = ui.CheckBox("Install updates automatically")
             self.automatic.setChecked(cfg.auto_update)
             self.automatic.toggled.connect(app._set_auto_update)
             update_options.addWidget(self.automatic)
             self.check = QPushButton("Check for updates")
             self.check.clicked.connect(lambda: app._check_updates(manual=True))
             update_options.addWidget(self.check)
-            self.update_status = QLabel()
-            self.update_status.setTextFormat(Qt.PlainText)
-            self.update_status.setWordWrap(True)
+            self.update_status = ui.heading("", "secondaryText")
             self.update_status.hide()
             update_options.addWidget(self.update_status)
             self.set_update_progress(app._checking_updates)
-            layout.addWidget(updates)
 
+        contents.addStretch()
         footer = QHBoxLayout()
-        footer.addWidget(QLabel(f"Octopet {__version__}"))
+        footer.addWidget(ui.heading(f"Octopet {__version__}", "secondaryText"))
         footer.addStretch()
         close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.button(QDialogButtonBox.Close).setObjectName("primaryButton")
         close.rejected.connect(self.close)
         footer.addWidget(close)
         layout.addLayout(footer)
+
+    def showEvent(self, event):
+        self.setStyleSheet(ui.window_style())
+        screen = self.screen().availableGeometry()
+        self.resize(min(self.width(), screen.width()), min(self.height(), screen.height() - 28))
+        super().showEvent(event)
+
+    def refresh_preview(self):
+        image = self._app._art.scaled(self._app.cfg.pet_skin, "idle", 0, 62)
+        if image is not None:
+            self.preview.setPixmap(QPixmap.fromImage(image))
 
     def set_update_progress(self, busy: bool, message: str = ""):
         if self.check is not None:
@@ -705,12 +853,14 @@ class Octopet(QObject):
         self.poller.updated.connect(self._on_update)
         self.poller.repositories_loaded.connect(self._on_repositories)
         self.menu = QMenu()
+        self.menu.setStyleSheet(ui.window_style())
         self.menu.aboutToShow.connect(self._fill_menu)
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.setContextMenu(self.menu)
         self.tray.setToolTip("Octopet")
         self.tray.activated.connect(self._tray_activated)
         self.pet = DesktopPet(self._art, cfg, self.menu)
+        self.toast.set_anchor(self.pet)
         self._has_tray = QSystemTrayIcon.isSystemTrayAvailable()
         if self._has_tray:
             self.tray.show()
@@ -766,6 +916,7 @@ class Octopet(QObject):
             self.menu.popup(QCursor.pos())
 
     def _fill_menu(self):
+        self.menu.setStyleSheet(ui.window_style())
         self.menu.clear()
         self.menu.addAction("Settings…", self._show_settings)
         self.menu.addAction("Refresh now", self.poller.refresh)
@@ -795,6 +946,8 @@ class Octopet(QObject):
         self.cfg.pet_skin = skin
         self.pet.refresh_appearance()
         self.toast.refresh_skin()
+        if self._settings is not None:
+            self._settings.refresh_preview()
         self.cfg.save()
 
     def _set_size(self, size: int):
