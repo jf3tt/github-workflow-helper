@@ -65,8 +65,6 @@ CARD_COLORS = {
     "cancelled": ("#8b949e", "#57606a"),
     "idle": ("#b1bac4", "#4b5a70"),
 }
-# Card icons for moods that have no pose of their own.
-CARD_POSES = {"running": "glance", "cancelled": "sleep"}
 
 
 def selection(cfg: Config) -> tuple[bool, tuple[str, ...]]:
@@ -542,9 +540,11 @@ class StatusToast(QWidget):
     dismissed = Signal()
 
     WIDTH = 284
+    # Room for text beside the dismiss button.
+    TEXT_WIDTH = 220
     LIVE_HEIGHT = 94
 
-    def __init__(self, art: ArtStore, cfg: Config, parent: QWidget | None = None):
+    def __init__(self, cfg: Config, parent: QWidget | None = None):
         self._live = parent is not None
         flags = Qt.Widget if self._live else Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
         super().__init__(parent, flags)
@@ -564,12 +564,8 @@ class StatusToast(QWidget):
         self._card.setObjectName("toastCard")
         outer.addWidget(self._card)
         layout = QHBoxLayout(self._card)
-        layout.setContentsMargins(10, 7, 8, 7)
+        layout.setContentsMargins(14, 7, 8, 7)
         layout.setSpacing(8)
-        self.icon = QLabel()
-        self.icon.setAlignment(Qt.AlignCenter)
-        self.icon.setFixedSize(36, 36)
-        layout.addWidget(self.icon)
         labels = QVBoxLayout()
         labels.setSpacing(3)
         labels.setAlignment(Qt.AlignVCenter)
@@ -591,9 +587,7 @@ class StatusToast(QWidget):
         close.setFixedSize(28, 30)
         close.clicked.connect(self.dismiss)
         layout.addWidget(close)
-        self._art = art
         self._cfg = cfg
-        self._mood = "idle"
         self._url = ""
         self._pet: DesktopPet | None = None
         self._lower_card: QWidget | None = None
@@ -658,13 +652,13 @@ class StatusToast(QWidget):
         transition = f"{readable(old_status)} → {current}" if old_status else current
         name = f"{run.repo.split('/')[-1]} · {run.workflow}"
         title = run.repo if self._live else name
-        self.name.setText(self.name.fontMetrics().elidedText(title, Qt.ElideRight, 180))
+        self.name.setText(self.name.fontMetrics().elidedText(title, Qt.ElideRight, self.TEXT_WIDTH))
         self.name.setToolTip(f"{run.repo} · {run.workflow}")
         summary = f"{transition} · {run.workflow}" if self._live else transition
         mood = "running" if run.active else result_mood(run)
         color = CARD_COLORS[mood][0 if ui.dark_mode() else 1]
         self.status.setStyleSheet(f"color:{color}; font-weight:600")
-        self.status.setText(self.status.fontMetrics().elidedText(summary, Qt.ElideRight, 180))
+        self.status.setText(self.status.fontMetrics().elidedText(summary, Qt.ElideRight, self.TEXT_WIDTH))
         self.status.setToolTip(summary)
         details = ""
         if self._live:
@@ -680,13 +674,11 @@ class StatusToast(QWidget):
                 else:
                     details = "Waiting for a job"
                 self.job.setToolTip("\n".join(names))
-            self.job.setText(self.job.fontMetrics().elidedText(details, Qt.ElideRight, 180))
+            self.job.setText(self.job.fontMetrics().elidedText(details, Qt.ElideRight, self.TEXT_WIDTH))
             if run.jobs is None:
                 self.job.setToolTip("")
         self.setAccessibleName(f"{name}: {transition}. {details}".rstrip())
         self.setAccessibleDescription("Open the workflow run on GitHub.")
-        self._mood = mood
-        self.refresh_icon()
         self._url = run.url
         self.setCursor(Qt.PointingHandCursor if self._url else Qt.ArrowCursor)
         if self._live:
@@ -727,11 +719,6 @@ class StatusToast(QWidget):
         self._card.style().polish(self._card)
         super().focusOutEvent(event)
 
-    def refresh_icon(self):
-        art = self._art.scaled(CARD_POSES.get(self._mood, self._mood), 0, 36)
-        if art is not None:
-            self.icon.setPixmap(QPixmap.fromImage(art))
-
     def hide_card(self):
         self._remaining = 0
         self._timer.stop()
@@ -769,7 +756,7 @@ class ActiveCards(QWidget):
     dismissed = Signal(object)
     GAP = 8
 
-    def __init__(self, pet: DesktopPet, art: ArtStore, cfg: Config):
+    def __init__(self, pet: DesktopPet, cfg: Config):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setWindowTitle("Active workflows")
         self.setAccessibleName("Active workflows")
@@ -777,7 +764,7 @@ class ActiveCards(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
-        self._pet, self._art, self._cfg = pet, art, cfg
+        self._pet, self._cfg = pet, cfg
         self._cards: dict[RunKey, StatusToast] = {}
         self._runs: dict[RunKey, Run] = {}
         self._placement = QTimer(self)
@@ -812,7 +799,7 @@ class ActiveCards(QWidget):
         for index, run in enumerate(runs):
             card = self._cards.get(run.key)
             if card is None:
-                card = self._cards[run.key] = StatusToast(self._art, self._cfg, self._body)
+                card = self._cards[run.key] = StatusToast(self._cfg, self._body)
                 card.dismissed.connect(lambda key=run.key: self.dismissed.emit(key))
             if self._items.indexOf(card) != index:
                 self._items.insertWidget(index, card)
@@ -1042,7 +1029,7 @@ class Octopet(QObject):
             cfg.pet_size = 80
         icon_image = self._art.scaled("idle", 0, 64)
         icon = QIcon(QPixmap.fromImage(icon_image)) if icon_image is not None else QIcon()
-        self.toast = StatusToast(self._art, cfg)
+        self.toast = StatusToast(cfg)
         self.toast.dismissed.connect(self._next_toast)
         self.poller = Poller(cfg)
         self.poller.updated.connect(self._on_update)
@@ -1059,7 +1046,7 @@ class Octopet(QObject):
         self.tray.setToolTip("Octopet")
         self.tray.activated.connect(self._tray_activated)
         self.pet = DesktopPet(self._art, cfg, self.menu)
-        self.live_cards = ActiveCards(self.pet, self._art, cfg)
+        self.live_cards = ActiveCards(self.pet, cfg)
         self.live_cards.dismissed.connect(self._dismiss_live)
         self.toast.set_anchor(self.pet, self.live_cards)
         self._has_tray = QSystemTrayIcon.isSystemTrayAvailable()
