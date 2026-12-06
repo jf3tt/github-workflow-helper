@@ -1,6 +1,7 @@
 """Load the Classic Octocat sprite sheets."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
@@ -8,49 +9,27 @@ from PySide6.QtGui import QImage, QPainter
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 
-# Each row lists the animation pose stored in its cells, in playback order.
-SHEETS = {
-    "classic-octocat-sprites.png": (
-        ("auth", "auth", "sleep", "sleep"),
-        ("idle", "idle", "glance", "glance"),
-        ("success", "success", "failure", "failure"),
-    ),
-    "classic-piano-sprites.png": (("piano", "piano"), ("piano", "piano")),
-    "classic-extra-sprites.png": (
-        ("waiting", "waiting", "approval", "approval"),
-        ("ensemble", "ensemble", "wrong_note", "wrong_note"),
-        ("chord", "chord", "bow", "bow"),
-        ("stretch", "ear", "wave", "wave"),
-    ),
-}
-
-
-# Face measurements for the 224 px source cels: center x, center y, width.
-# The bow intentionally lowers the head while the window stays anchored.
-REFERENCE_SIZE = 224
-DESKTOP_FACE_X = 78
-DESKTOP_FACE_Y = 92
-DESKTOP_FACE_WIDTH = 77
-PORTRAIT = ((120.5, 88, 118),)
-LANDMARKS = {
-    "piano": ((70, 92, 89),),
-    "waiting": ((78.5, 117.5, 74), (80, 116.5, 73)),
-    "approval": ((80.5, 114, 74), (76.5, 113.5, 72)),
-    "ensemble": ((78.5, 118.5, 74),),
-    "wrong_note": ((79.5, 118.5, 74), (79, 118.5, 75)),
-    "chord": ((78.5, 118.5, 74), (74.5, 113.5, 74)),
-    "bow": ((80.5, 147, 74), (79.5, 111.5, 78)),
-    "stretch": ((110.5, 125, 86),),
-    "ear": ((110.5, 125, 86),),
-    "wave": ((110.5, 125, 86),),
-}
+# Sheet layout, face measurements and effect positions live next to the
+# images they describe; see the comment at the top of sprites.json.
+SPRITES = json.loads((ASSETS / "sprites.json").read_text(encoding="utf-8"))
+REFERENCE_SIZE: int = SPRITES["reference_size"]
+DESKTOP_FACE_X: float = SPRITES["desktop_face"]["x"]
+DESKTOP_FACE_Y: float = SPRITES["desktop_face"]["y"]
+DESKTOP_FACE_WIDTH: float = SPRITES["desktop_face"]["width"]
+DEFAULT_FACE = [tuple(face) for face in SPRITES["default_face"]]
+FACES = {pose: [tuple(face) for face in faces] for pose, faces in SPRITES["faces"].items()}
+DROP: dict[str, list[float]] = SPRITES.get("drop", {})
+EFFECTS: dict = SPRITES["effects"]
+# Moods drawn with another mood's pose.
+ALIASES = {"cancelled": "sleep"}
 
 
 class ArtStore:
     def __init__(self):
         self.images: dict[str, list[QImage]] = {}
-        for filename, rows in SHEETS.items():
-            sheet = QImage(str(ASSETS / filename))
+        for entry in SPRITES["sheets"]:
+            rows = entry["rows"]
+            sheet = QImage(str(ASSETS / entry["file"]))
             columns = len(rows[0])
             size = sheet.width() // columns
             if not size or sheet.width() != size * columns or sheet.height() != size * len(rows):
@@ -61,13 +40,14 @@ class ArtStore:
                     self.images.setdefault(pose, []).append(image)
 
     def scaled(self, pose: str, frame: int, size: int) -> QImage | None:
+        pose = ALIASES.get(pose, pose)
         images = self.images.get(pose) or self.images.get("idle")
         if not images:
             return None
         return images[frame % len(images)].scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
-
     def desktop_frame(self, pose: str, frame: int, size: int) -> QImage | None:
+        pose = ALIASES.get(pose, pose)
         images = self.images.get(pose)
         if not images:
             pose = "idle"
@@ -75,14 +55,15 @@ class ArtStore:
         if not images:
             return None
         source = images[frame % len(images)]
-        landmarks = LANDMARKS.get(pose, PORTRAIT)
-        x, y, width = landmarks[frame % len(landmarks)]
+        faces = FACES.get(pose, DEFAULT_FACE)
+        x, y, width = faces[frame % len(faces)]
         scale = DESKTOP_FACE_WIDTH / width
         unit = size / REFERENCE_SIZE
-        bow_depth = 29 if pose == "bow" and frame % len(images) == 0 else 0
+        drops = DROP.get(pose)
+        drop = drops[frame % len(drops)] if drops else 0
         target = QRectF(
             (DESKTOP_FACE_X - x * scale) * unit,
-            (DESKTOP_FACE_Y + bow_depth - y * scale) * unit,
+            (DESKTOP_FACE_Y + drop - y * scale) * unit,
             REFERENCE_SIZE * scale * unit,
             REFERENCE_SIZE * scale * unit,
         )

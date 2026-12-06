@@ -2,7 +2,7 @@
 
 Octopet watches GitHub Actions in the background. When a workflow run changes status, a compact card above the desktop pet shows the repository, workflow, and transition. It follows the pet when you move it and appears below if there is no room above. Hover to pause dismissal, click the card to open the run on GitHub, or use × to dismiss it. With the pet hidden, notifications appear in the screen corner. An active workflow has a persistent card with the workflow status and current job. Close it to hide that attempt, even if its status changes. Each watched repository with an active workflow gets its own card. Cards stack above the pet and scroll when space runs out. Within a repository, the card prioritizes a running workflow, then the most recent run. Octocat plays a grand piano while workflows run.
 
-[Download Octopet for Windows](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe)
+[Download Octopet for Windows](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe). Linux and macOS builds are attached to each [release](https://github.com/jf3tt/github-workflow-helper/releases/latest). They are not signed, so macOS asks you to confirm the first launch: Control-click the app and choose **Open**.
 
 ## Choose repositories
 
@@ -12,7 +12,7 @@ Use the tray menu to refresh immediately, sign in, or check for updates. Setting
 
 ## Desktop pet appearance
 
-The Settings window follows the system color scheme and previews Classic Octocat. **Size** offers 56, 80, 112, and 144 px. Octocat taps a tentacle while queued, pauses for approval, and adds a bass part when workflows run together. If one workflow fails while another is playing, Octocat winces and keeps playing. A successful set ends with a final chord and a bow. When idle, Octocat glances around, stretches, touches an ear, and waves on hover. Clear **Animate desktop pet** to keep the current pose still.
+The Settings window follows the system color scheme and previews Classic Octocat. **Size** offers 56, 80, 112, and 144 px. Octocat taps a tentacle while queued, pauses for approval, and adds a bass part when workflows run together. If one workflow fails while another is playing, Octocat winces and keeps playing. A successful set ends with a final chord and a bow. After a cancelled or skipped run, Octocat closes its eyes for a moment, and its card shows the result in gray. When idle, Octocat glances around, stretches, touches an ear, and waves on hover. Clear **Animate desktop pet** to keep the current pose still.
 
 ## Sign in to GitHub
 
@@ -51,7 +51,9 @@ Run the Windows build from the repository root in PowerShell:
 
 The script creates `.venv-win` and writes the portable build to `dist\octopet.exe`. Pass a public GitHub repository through `-ReleaseRepo` to enable updates from that repository.
 
-The [build workflow](.github/workflows/build.yml) creates Windows, Linux, and macOS artifacts. To publish a Windows release, push a stable `vX.Y.Z` tag matching the application version. GitHub Actions attaches `octopet.exe` to the release and embeds the repository's address so the installed app can find subsequent releases.
+The [build workflow](.github/workflows/build.yml) creates Windows, Linux, and macOS builds. To publish a release, push a stable `vX.Y.Z` tag matching the application version. GitHub Actions attaches `octopet.exe`, `octopet-linux-x64`, and `octopet-macos-arm64.zip` to the release, and embeds the repository's address in the Windows build so the installed app can find subsequent releases.
+
+`tools/make_icon.py` renders `assets/octopet.ico` from the sprites in sizes from 16 to 256 px. Run it again after changing the idle pose.
 
 ## Run from source
 
@@ -62,6 +64,18 @@ python -m venv .venv
 ```
 
 On Windows, use the corresponding commands under `.venv\Scripts`. Auto-update is available in portable Windows release builds.
+
+## Development
+
+```bash
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/ruff check .
+QT_QPA_PLATFORM=offscreen .venv/bin/pytest
+```
+
+The [CI workflow](.github/workflows/ci.yml) runs the same checks on every push and pull request. The workflow logic in `octopet/github.py` and `octopet/tracking.py` does not use Qt; the sprite tests do.
+
+`octopet/assets/sprites.json` describes the sprite sheets: which pose each cell holds, where the face sits in each frame so every pose lines up on the desktop, and where effects such as notes and tears are drawn. Update it together with the images.
 
 ## Configuration
 
@@ -90,6 +104,8 @@ Example `config.json`:
 ```
 
 Set `watch_recent` to `true` to monitor the `auto_repos` repositories with the most recent pushes. With `watch_recent` set to `false`, Octopet watches the repositories listed in `repos`.
+
+`poll_seconds` is the shortest interval between polls. Octopet waits longer when GitHub asks it to slow down, and it stretches the interval so the hourly API limit lasts until it resets while keeping 10% of it for your other GitHub tools. It looks for reruns of older workflows on every third poll.
 
 On Linux, Wayland may limit window placement. If a notification appears in the wrong place, try `QT_QPA_PLATFORM=xcb octopet` with XWayland. GNOME may require an AppIndicator extension for the tray icon.
 

@@ -6,10 +6,14 @@ import math
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
+from .art import EFFECTS
+
 CELEBRATION_SECONDS = 2.25
 IDLE_AFTER_SECONDS = 6.0
 REACTION_SECONDS = {"finale": 2.5, "wrong_note": 0.85, "wave": 1.0}
 EFFECT_MOODS = ("piano", "ensemble", "chord", "success", "failure", "sleep")
+# Results the pet shows for a while before going back to idle gestures.
+SETTLING_MOODS = ("success", "failure", "cancelled")
 
 
 def pose(mood: str, elapsed: float, reaction: str = "") -> tuple[str, int]:
@@ -19,7 +23,7 @@ def pose(mood: str, elapsed: float, reaction: str = "") -> tuple[str, int]:
         return "bow", int(elapsed >= 1.75)
     if reaction:
         return reaction, int(elapsed * 5) % 2
-    if mood in ("success", "failure") and elapsed >= IDLE_AFTER_SECONDS:
+    if mood in SETTLING_MOODS and elapsed >= IDLE_AFTER_SECONDS:
         return pose("idle", elapsed - IDLE_AFTER_SECONDS)
     if mood == "idle":
         phase = elapsed % 18
@@ -36,6 +40,8 @@ def pose(mood: str, elapsed: float, reaction: str = "") -> tuple[str, int]:
         return mood, int(elapsed * 6) % 4
     if mood == "ensemble":
         return mood, int(elapsed * 5) % 2
+    if mood == "cancelled":
+        return "sleep", 0
     if mood in ("waiting", "approval", "sleep", "success", "failure"):
         return mood, int(elapsed * (3 if mood == "waiting" else 1.3)) % 2
     return mood, int(elapsed % 4 >= 3.8)
@@ -54,8 +60,9 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
             phase = (elapsed / 1.35 + i * 0.5) % 1
             color = QColor(("#a4aaff", "#e3b341", "#76dad0")[i])
             color.setAlphaF(0.92 * math.sin(math.pi * phase))
-            x = 0.55 + i * 0.12 + 0.07 * phase
-            y = 0.38 - phase * 0.25
+            notes = EFFECTS["notes"]
+            x = notes["x"] + i * notes["spacing"] + 0.07 * phase
+            y = notes["y"] - phase * 0.25
             painter.setBrush(color)
             painter.drawEllipse(QPointF(x, y), 0.023, 0.016)
             painter.setPen(QPen(color, 0.014, Qt.SolidLine, Qt.RoundCap))
@@ -64,7 +71,7 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
             painter.setPen(Qt.NoPen)
 
     elif mood == "success":
-        for i, (x, y) in enumerate(((0.10, 0.26), (0.52, 0.24), (0.24, 0.12))):
+        for i, (x, y) in enumerate(EFFECTS["sparkles"]):
             phase = (elapsed - i * 0.18) / 1.55
             if not 0 < phase < 1:
                 continue
@@ -85,7 +92,8 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
         if 0 < phase < 0.55:
             painter.setBrush(QColor("#73cfff"))
             painter.setOpacity(1.0 - phase / 0.55)
-            painter.drawEllipse(QPointF(0.41, 0.49 + 0.46 * phase), 0.017, 0.025)
+            x, y = EFFECTS["tear"]
+            painter.drawEllipse(QPointF(x, y + 0.46 * phase), 0.017, 0.025)
 
     elif mood == "sleep":
         for i in range(2):
@@ -95,6 +103,7 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
             painter.setPen(QPen(color, 0.013))
             painter.setBrush(Qt.NoBrush)
             radius = 0.017 + 0.018 * phase
-            painter.drawEllipse(QPointF(0.43 + 0.14 * phase, 0.43 - 0.27 * phase), radius, radius)
+            x, y = EFFECTS["bubbles"]
+            painter.drawEllipse(QPointF(x + 0.14 * phase, y - 0.27 * phase), radius, radius)
 
     painter.restore()
