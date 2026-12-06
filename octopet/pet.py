@@ -105,15 +105,11 @@ class Poller(QObject):
                     load_repos = False
                 if recent:
                     watched = self._client.recent_repos(self.cfg.auto_repos) if token else []
+                if watched is not None:
+                    self._client.retain_active_repositories(watched)
                 for repo in watched or []:
                     try:
-                        runs = self._client.runs(repo)
-                        batches[repo] = runs
-                        if token and not any(run.status == "in_progress" for run in runs):
-                            # A long-running workflow may be older than the latest page.
-                            older = self._client.runs(repo, status="in_progress")
-                            known = {run.key for run in runs}
-                            runs.extend(run for run in older if run.key not in known)
+                        batches[repo] = self._client.watched_runs(repo)
                     except AuthRequired:
                         raise
                     except GitHubError as e:

@@ -53,7 +53,12 @@ class Run:
 
 
 def run_order(run: Run) -> tuple[datetime, int]:
-    return run.created or run.started or datetime.min.replace(tzinfo=timezone.utc), run.id
+    timestamp = (run.updated or run.started) if run.attempt > 1 else run.created
+    return timestamp or run.started or run.created or datetime.min.replace(tzinfo=timezone.utc), run.id
+
+
+def observation_order(run: Run) -> tuple[int, datetime, bool]:
+    return run.attempt, run.updated or run_order(run)[0], not run.active
 
 
 def active_run(runs, hidden=()) -> Run | None:
@@ -84,6 +89,7 @@ class GitHubClient:
         self._etag: dict[str, str] = {}
         self._cache: dict[str, object] = {}
         self.rate_remaining: int | None = None
+        self._active: dict[str, set[int]] = {}
 
     def _get(self, path: str):
         url = API + path
@@ -145,27 +151,60 @@ class GitHubClient:
         if status is not None:
             path += f"&status={status}"
         data = self._get(path)
-        out = []
-        for r in data.get("workflow_runs", []):
-            out.append(
-                Run(
-                    id=r["id"],
-                    repo=repo,
-                    workflow=r.get("name") or r.get("path", "workflow"),
-                    branch=r.get("head_branch") or "",
-                    event=r.get("event", ""),
-                    status=r.get("status", ""),
-                    conclusion=r.get("conclusion"),
-                    url=r.get("html_url", ""),
-                    started=_parse_time(r.get("run_started_at") or r.get("created_at")),
-                    updated=_parse_time(r.get("updated_at")),
-                    title=r.get("display_title") or "",
-                    created=_parse_time(r.get("created_at")),
-                    attempt=r.get("run_attempt") or 1,
-                )
-            )
-        return out
+        return [self._parse_run(repo, record) for record in data.get("workflow_runs", [])]
 
+    def _parse_run(self, repo: str, record: dict) -> Run:
+        return Run(
+            id=record["id"],
+            repo=repo,
+            workflow=record.get("name") or record.get("path", "workflow"),
+            branch=record.get("head_branch") or "",
+            event=record.get("event", ""),
+            status=record.get("status", ""),
+            conclusion=record.get("conclusion"),
+            url=record.get("html_url", ""),
+            started=_parse_time(record.get("run_started_at") or record.get("created_at")),
+            updated=_parse_time(record.get("updated_at")),
+            title=record.get("display_title") or "",
+            created=_parse_time(record.get("created_at")),
+            attempt=record.get("run_attempt") or 1,
+        )
+
+    def retain_active_repositories(self, repositories: list[str]):
+        for repo in self._active.keys() - set(repositories):
+            del self._active[repo]
+
+    def watched_runs(self, repo: str) -> list[Run]:
+        recent = self.runs(repo)
+        known = {run.id: run for run in recent}
+        previously_active = self._active.get(repo, set())
+        unresolved = set()
+        if self.token:
+            # Reruns retain their original ID and creation time, so the normal
+            # recent page may omit a rerun even while other runs are active.
+            for status in ("in_progress", "queued"):
+                try:
+                    for run in self.runs(repo, per_page=100, status=status):
+                        current = known.get(run.id)
+                        if current is None or observation_order(run) > observation_order(current):
+                            known[run.id] = run
+                except AuthRequired:
+                    raise
+                except GitHubError:
+                    # Preserve the recent page if a supplemental request fails.
+                    continue
+        if self.token:
+            for run_id in previously_active - known.keys():
+                try:
+                    data = self._get(f"/repos/{repo}/actions/runs/{run_id}")
+                    known[run_id] = self._parse_run(repo, data)
+                except AuthRequired:
+                    raise
+                except GitHubError as error:
+                    if not str(error).startswith("not found:"):
+                        unresolved.add(run_id)
+        self._active[repo] = {run.id for run in known.values() if run.active} | unresolved
+        return list(known.values())
 
     def active_jobs(self, run: Run) -> tuple[Job, ...]:
         path = f"/repos/{run.repo}/actions/runs/{run.id}/attempts/{run.attempt}/jobs"
