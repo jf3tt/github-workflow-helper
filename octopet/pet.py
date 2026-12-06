@@ -862,7 +862,8 @@ class ActiveCards(QWidget):
 class SettingsDialog(QDialog):
     def __init__(self, app: Octopet):
         super().__init__(None, Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint
-                         | Qt.WindowMinimizeButtonHint | Qt.WindowCloseButtonHint)
+                         | Qt.WindowMinimizeButtonHint | Qt.WindowCloseButtonHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowTitle("Octopet Settings")
         self.setStyleSheet(ui.window_style())
         self.setMinimumSize(370, 300)
@@ -963,7 +964,7 @@ class SettingsDialog(QDialog):
     def present(self, screen):
         self.setStyleSheet(ui.window_style())
         area = screen.availableGeometry()
-        if not self.isVisible() or self.isMinimized() or not area.intersects(self.frameGeometry()):
+        if not self.isVisible() or self.isMinimized() or not area.contains(self.frameGeometry()):
             self.resize(min(self.width(), max(370, area.width() - 24)),
                         min(self.height(), max(300, area.height() - 54)))
             pos = area.center() - QPoint(self.width() // 2, self.height() // 2)
@@ -1024,6 +1025,9 @@ class Octopet(QObject):
         self.menu.setStyleSheet(ui.window_style())
         self._create_menu()
         self.menu.aboutToShow.connect(self._refresh_menu)
+        self._settings_timer = QTimer(self)
+        self._settings_timer.setSingleShot(True)
+        self._settings_timer.timeout.connect(self._show_settings)
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.setContextMenu(self.menu)
         self.tray.setToolTip("Octopet")
@@ -1161,15 +1165,20 @@ class Octopet(QObject):
             self._sign_in()
 
     def _queue_settings(self):
-        self.menu.hide()
-        QTimer.singleShot(0, self._show_settings)
+        self.menu.close()
+        # Give the native tray popup time to release its mouse and focus grab.
+        self._settings_timer.start(40)
 
     def _show_settings(self):
         if self._settings is None:
             self._settings = SettingsDialog(self)
             self._settings.setWindowIcon(self.tray.icon())
+            self._settings.finished.connect(self._settings_closed)
         screen = QGuiApplication.screenAt(QCursor.pos()) or self.pet.screen()
         self._settings.present(screen)
+
+    def _settings_closed(self):
+        self._settings = None
 
     def _set_animate_pet(self, enabled: bool):
         self.cfg.animate_pet = enabled
