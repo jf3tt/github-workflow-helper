@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 CELEBRATION_SECONDS = 2.25
+IDLE_AFTER_SECONDS = 6.0
 REACTION_SECONDS = {"finale": 2.5, "wrong_note": 0.85, "wave": 1.0}
 EFFECT_MOODS = ("piano", "ensemble", "chord", "success", "failure", "sleep")
 
@@ -18,6 +19,8 @@ def pose(mood: str, elapsed: float, reaction: str = "") -> tuple[str, int]:
         return "bow", int(elapsed >= 1.75)
     if reaction:
         return reaction, int(elapsed * 5) % 2
+    if mood in ("success", "failure") and elapsed >= IDLE_AFTER_SECONDS:
+        return pose("idle", elapsed - IDLE_AFTER_SECONDS)
     if mood == "idle":
         phase = elapsed % 18
         if 2.5 <= phase < 3.15:

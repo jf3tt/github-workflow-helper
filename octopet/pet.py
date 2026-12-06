@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, auth, ui, updater
-from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, REACTION_SECONDS, paint_effect, pose
+from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, IDLE_AFTER_SECONDS, REACTION_SECONDS, paint_effect, pose
 from .art import ArtStore
 from .config import Config, config_path, resolve_token
 from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, run_order
@@ -444,7 +444,8 @@ class DesktopPet(QLabel):
             self._render_frame()
 
     def enterEvent(self, event):
-        if self._mood == "idle" and not self._dragging:
+        settled = self._mood in ("success", "failure") and time.monotonic() - self._started >= IDLE_AFTER_SECONDS
+        if (self._mood == "idle" or settled) and not self._dragging:
             self.react("wave")
         super().enterEvent(event)
 
@@ -468,6 +469,8 @@ class DesktopPet(QLabel):
     def _effect(self) -> str:
         if self._reaction:
             return "chord" if self._reaction == "finale" and time.monotonic() - self._reacted_at < 0.85 else ""
+        if self._mood in ("failure", "success") and time.monotonic() - self._started >= IDLE_AFTER_SECONDS:
+            return ""
         return self._mood
 
     def _render_frame(self):
