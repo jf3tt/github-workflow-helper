@@ -1,4 +1,4 @@
-"""Render the Classic Octocat into the multi-size Windows executable icon."""
+"""Render the cat into the multi-size Windows executable icon."""
 import struct
 import sys
 from pathlib import Path
@@ -29,7 +29,7 @@ images = []
 for size in SIZES:
     image = art.scaled("idle", 0, size)
     if image is None:
-        raise SystemExit("Could not load the Classic Octocat sprites")
+        raise SystemExit("Could not load the cat sprites")
     images.append((size, png_bytes(image)))
 
 # ICO: a header, one directory entry per image, then the PNG-compressed images.

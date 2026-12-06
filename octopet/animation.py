@@ -67,7 +67,7 @@ def pose(mood: str, elapsed: float, reaction: str = "") -> tuple[str, int]:
             return "ear", 0
         return "idle", int(6.65 <= phase < 6.85 or 16.6 <= phase < 16.8)
     if mood == "piano":
-        return mood, int(elapsed * 6) % 4
+        return mood, int(elapsed * 5) % 4
     if mood == "ensemble":
         return mood, int(elapsed * 5) % 2
     if mood == "cancelled":

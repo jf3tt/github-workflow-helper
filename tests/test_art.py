@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QMenu
 
 from octopet import pet
 from octopet.animation import EFFECT_MOODS, REACTION_SECONDS, SETTLING_MOODS, paint_effect, pose, transition_frame
-from octopet.art import FACE, FACES, FUR, SPRITES, ArtStore, match_palette
+from octopet.art import REFERENCE_SIZE, SPRITES, ArtStore
 from octopet.config import Config
 
 
@@ -19,7 +19,6 @@ def art(qt_app):
 def test_every_sheet_loads(art):
     poses = {pose for sheet in SPRITES["sheets"] for row in sheet["rows"] for pose in row}
     assert poses <= art.images.keys()
-    assert FACES.keys() <= art.images.keys()
 
 
 MOODS = ("auth", "sleep", "idle", "waiting", "approval", "piano", "ensemble", "success", "failure", "cancelled")
@@ -64,19 +63,6 @@ def test_effects_paint(art, mood):
     painter.end()
 
 
-@pytest.mark.parametrize("sheet", SPRITES["sheets"])
-def test_source_palettes_match_the_same_target(sheet):
-    palette = sheet["palette"]
-    sample = QImage(3, 1, QImage.Format_RGBA8888)
-    sample.setPixelColor(0, 0, QColor(*palette["fur"]))
-    sample.setPixelColor(1, 0, QColor(*palette["face"]))
-    sample.setPixelColor(2, 0, QColor(250, 250, 250, 0))
-    result = match_palette(sample, palette)
-    assert result.pixelColor(0, 0).getRgb() == (*FUR, 255)
-    assert result.pixelColor(1, 0).getRgb() == (*FACE, 255)
-    assert result.pixelColor(2, 0).alpha() == 0
-
-
 def test_blend_preserves_opaque_pixels_and_fades_the_new_silhouette(qt_app):
     previous = QImage(2, 1, QImage.Format_RGBA8888)
     previous.fill(Qt.transparent)
@@ -117,21 +103,17 @@ def test_pet_keeps_anchor_and_uses_intermediate_frames(art, monkeypatch):
         widget.close()
 
 
-@pytest.mark.parametrize("pose,frame", [("ear", 0), ("stretch", 0), ("wave", 0), ("wave", 1)])
-def test_idle_gestures_use_the_same_face_and_pool(art, pose, frame):
-    idle = art.desktop_frame("idle", 0, 224)
-    gesture = art.desktop_frame(pose, frame, 224)
-    idle = idle.convertToFormat(gesture.format())
-    assert idle != gesture
-    for region in (QRect(44, 72, 67, 38), QRect(45, 155, 67, 22)):
-        assert idle.copy(region) == gesture.copy(region)
+def test_sprite_frames_keep_a_transparent_canvas(art):
+    for name, frames in art.images.items():
+        for frame in range(len(frames)):
+            image = art.desktop_frame(name, frame, REFERENCE_SIZE)
+            assert image.size().toTuple() == (REFERENCE_SIZE, REFERENCE_SIZE)
+            assert image.pixelColor(0, 0).alpha() == 0
+            assert image.pixelColor(REFERENCE_SIZE - 1, REFERENCE_SIZE - 1).alpha() == 0
 
 
-def test_piano_shares_the_idle_face_and_keeps_the_instrument(art):
-    idle = art.desktop_frame("idle", 0, 224)
-    piano = art.desktop_frame("piano", 0, 224)
-    face = QRect(44, 72, 67, 38)
-    assert idle.copy(face).convertToFormat(QImage.Format_RGBA8888) == piano.copy(face).convertToFormat(
-        QImage.Format_RGBA8888
-    )
-    assert piano.pixelColor(182, 103).alpha() > idle.pixelColor(182, 103).alpha()
+def test_piano_alternates_paw_positions_with_a_stable_instrument(art):
+    frames = [art.desktop_frame("piano", frame, REFERENCE_SIZE) for frame in range(4)]
+    paws = QRect(133, 147, 74, 64)
+    assert all(frames[i].copy(paws) != frames[(i + 1) % 4].copy(paws) for i in range(4))
+    assert all(frame.pixelColor(249, 136).alpha() >= 250 for frame in frames)
