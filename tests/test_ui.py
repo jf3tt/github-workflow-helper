@@ -1,41 +1,55 @@
 import pytest
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
 
-from octopet import ui
+from octopet import pet, ui
 
 
-@pytest.fixture(autouse=True)
-def app(qt_app):
-    return qt_app
+def luminance(color: str) -> float:
+    def channel(value: float) -> float:
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    c = QColor(color)
+    return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF())
 
 
-def test_clicking_a_row_toggles_its_switch():
-    switch = ui.Switch()
-    group = ui.SettingsGroup("Desktop pet")
-    row = group.add_row("Animation", "Play the piano.", switch)
-    group.resize(400, 200)
-    group.show()
-    QTest.mouseClick(row, Qt.LeftButton, pos=QPoint(10, row.height() // 2))
-    assert switch.isChecked()
-    assert switch.accessibleName() == "Animation"
-    assert switch.accessibleDescription() == "Play the piano."
+def contrast(a: str, b: str) -> float:
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
 
 
-def test_disabled_switch_ignores_row_clicks():
-    switch = ui.Switch()
-    switch.setEnabled(False)
-    group = ui.SettingsGroup("Desktop pet")
-    row = group.add_row("Show on desktop", "", switch)
-    QTest.mouseClick(row, Qt.LeftButton)
-    assert not switch.isChecked()
+# Windows accent colors: default blue, a pale yellow, a dark purple, and a mid green.
+ACCENTS = ("#0067c0", "#ffd700", "#4a148c", "#2e8b57")
 
 
-def test_row_detail_can_change_and_hide():
-    group = ui.SettingsGroup("GitHub")
-    row = group.add_row("Account", "Signed in", QPushButton("Sign out"))
-    row.set_detail("")
-    assert row.detail.isHidden()
-    row.set_detail("Signed in as @octo")
-    assert not row.detail.isHidden() and row.control.accessibleDescription() == "Signed in as @octo"
+@pytest.fixture(params=[(dark, accent) for dark in (True, False) for accent in ACCENTS],
+                ids=lambda value: f"{'dark' if value[0] else 'light'}-{value[1]}")
+def theme(request, qt_app, monkeypatch):
+    dark, accent = request.param
+    monkeypatch.setattr(ui, "dark_mode", lambda: dark)
+    palette = QGuiApplication.palette()
+    role = QPalette.Accent if hasattr(QPalette, "Accent") else QPalette.Highlight
+    palette.setColor(role, QColor(accent))
+    monkeypatch.setattr(QGuiApplication, "palette", staticmethod(lambda: palette))
+    return dark
+
+
+def test_text_is_readable(theme):
+    background, surface, text, muted, _, accent, selection = ui.colors()
+    for base in (background, surface, selection):
+        assert contrast(text, base) >= 4.5  # selection: hovered buttons and list rows
+    for base in (background, surface):
+        assert contrast(muted, base) >= 4.5
+
+
+def test_controls_and_focus_are_visible(theme):
+    background, surface, _, muted, _, accent, _ = ui.colors()
+    for base in (background, surface):
+        assert contrast(accent, base) >= 3  # focus rings and checked boxes
+        assert contrast(muted, base) >= 3  # unchecked box outlines
+    assert contrast(ui.on_accent(), accent) >= 4.5  # text on the primary button
+
+
+def test_card_status_colors_are_readable(theme):
+    _, surface, *_ = ui.colors()
+    for dark_color, light_color in pet.CARD_COLORS.values():
+        assert contrast(dark_color if theme else light_color, surface) >= 4.5

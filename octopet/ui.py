@@ -2,20 +2,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractButton,
     QCheckBox,
     QComboBox,
-    QFrame,
-    QHBoxLayout,
     QLabel,
-    QSizePolicy,
     QStyle,
     QStyleOptionButton,
     QToolButton,
-    QVBoxLayout,
-    QWidget,
 )
 
 
@@ -23,50 +17,102 @@ def dark_mode() -> bool:
     return QGuiApplication.styleHints().colorScheme() != Qt.ColorScheme.Light
 
 
+def _luminance(color: QColor) -> float:
+    def channel(value: float) -> float:
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(color.redF()) + 0.7152 * channel(color.greenF()) + 0.0722 * channel(color.blueF())
+
+
+def contrast(first: QColor, second: QColor) -> float:
+    """WCAG contrast ratio between two colors."""
+    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def accent_color() -> QColor:
+    """The user's Windows accent color, adjusted to stand out (3:1) on this theme."""
+    palette = QGuiApplication.palette()
+    color = palette.color(QPalette.Accent) if hasattr(QPalette, "Accent") else palette.color(QPalette.Highlight)
+    if not color.isValid():
+        color = QColor("#0067c0")
+    dark = dark_mode()
+    backgrounds = [QColor(c) for c in (("#202020", "#2b2b2b") if dark else ("#f3f3f3", "#ffffff"))]
+    hue, saturation, lightness = color.hslHueF(), color.hslSaturationF(), color.lightnessF()
+    hue = max(hue, 0.0)
+    # Lighten on dark backgrounds and darken on light ones until the accent reads as a control color.
+    step = 0.02 if dark else -0.02
+    while min(contrast(color, base) for base in backgrounds) < 3.2 and 0.0 < lightness < 1.0:
+        lightness = min(1.0, max(0.0, lightness + step))
+        color = QColor.fromHslF(hue, saturation, lightness)
+    return color
+
+
 def colors() -> tuple[str, str, str, str, str, str, str]:
+    """Background, surface, text, secondary text, border, accent and selection colors.
+
+    Neutral grays close to Windows 11, with the system accent for focus and
+    selected states.
+    """
+    accent = accent_color()
     if dark_mode():
-        return "#10141e", "#181e2b", "#eef2fa", "#aebbd0", "#3e4c65", "#a4aaff", "#282f46"
-    return "#f2f5fa", "#ffffff", "#192235", "#4b5a70", "#8896aa", "#4548b8", "#e6e9fa"
+        background, surface, text, muted, edge = "#202020", "#2b2b2b", "#f3f3f3", "#b3b3b3", "#454545"
+    else:
+        background, surface, text, muted, edge = "#f3f3f3", "#ffffff", "#1b1b1b", "#5c5c5c", "#c8c8c8"
+    selection = QColor(accent)
+    base = QColor(surface)
+    mix = 0.16
+    selection = QColor.fromRgbF(
+        base.redF() + (selection.redF() - base.redF()) * mix,
+        base.greenF() + (selection.greenF() - base.greenF()) * mix,
+        base.blueF() + (selection.blueF() - base.blueF()) * mix,
+    )
+    return background, surface, text, muted, edge, accent.name(), selection.name()
 
 
-def hairline_color() -> str:
-    return "#2a3346" if dark_mode() else "#dde2ec"
+def on_accent() -> str:
+    """Text color that stays readable on the accent color."""
+    accent = accent_color()
+    return "#000000" if contrast(accent, QColor("#000000")) >= contrast(accent, QColor("#ffffff")) else "#ffffff"
 
 
 def window_style() -> str:
     background, card, text, muted, edge, accent, selection = colors()
-    hairline = hairline_color()
+    accent_text = on_accent()
     return f"""
     QDialog {{ background: {background}; color: {text}; }}
-    QLabel, QCheckBox {{ color: {text}; }}
-    QLabel#pageTitle {{ font-size: 25px; font-weight: bold; }}
-    QLabel#sectionTitle {{ font-size: 15px; font-weight: bold; }}
+    QLabel, QCheckBox {{ color: {text}; font-size: 13px; }}
+    QLabel#pageTitle {{ font-size: 20px; font-weight: 600; }}
+    QLabel#sectionTitle {{ font-size: 14px; font-weight: 600; }}
     QLabel#secondaryText {{ color: {muted}; }}
-    QFrame#settingsCard {{ background: {card}; border: 1px solid {edge}; border-radius: 12px; }}
     QScrollArea#settingsScroll, QWidget#settingsBody {{ background: transparent; border: none; }}
+    QFrame#divider {{ background: {edge}; border: none; max-height: 1px; min-height: 1px; }}
     QPushButton, QToolButton, QLineEdit, QComboBox {{
-        background: {card}; color: {text}; border: 2px solid {edge};
-        border-radius: 7px; min-height: 32px; padding: 2px 10px;
+        background: {card}; color: {text}; border: 1px solid {edge};
+        border-radius: 4px; min-height: 26px; padding: 1px 12px; font-size: 13px;
     }}
-    QComboBox {{ padding-right: 24px; }}
+    QComboBox {{ padding-right: 26px; }}
     QComboBox::drop-down {{ width: 24px; subcontrol-origin: padding; border: none; }}
     QComboBox::down-arrow {{ image: none; }}
     QComboBox QAbstractItemView, QListWidget, QMenu {{
         background: {card}; color: {text}; selection-background-color: {selection};
-        selection-color: {text}; border: 1px solid {edge}; border-radius: 7px;
+        selection-color: {text}; border: 1px solid {edge}; border-radius: 4px;
         outline: none;
     }}
-    QListWidget::item, QAbstractItemView::item {{ min-height: 28px; padding: 2px 6px; }}
+    QListWidget::item, QAbstractItemView::item {{ min-height: 26px; padding: 2px 6px; }}
     QLineEdit {{ selection-background-color: {selection}; selection-color: {text}; }}
     QPushButton:hover, QComboBox:hover {{ background: {selection}; }}
-    QPushButton#primaryButton {{ background: {accent}; color: {background}; font-weight: bold; }}
-    QPushButton#primaryButton:hover {{ background: {selection}; color: {text}; }}
+    QPushButton:pressed {{ background: {background}; }}
+    QPushButton#primaryButton {{ background: {accent}; color: {accent_text}; border-color: {accent}; }}
+    QPushButton#primaryButton:hover {{ background: {accent}; border-color: {text}; }}
     QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus, QListWidget:focus {{
-        border: 2px solid {accent};
+        border: 2px solid {accent}; padding: 0 11px;
     }}
+    QComboBox:focus {{ padding-right: 25px; }}
     QCheckBox::indicator {{ width: 16px; height: 16px; image: none; }}
-    QCheckBox {{ min-height: 28px; spacing: 9px; padding: 1px 5px; border: 2px solid transparent; }}
-    QCheckBox:focus {{ border: 2px solid {accent}; border-radius: 6px; }}
+    QCheckBox {{ min-height: 26px; spacing: 8px; padding: 0 4px; border: 2px solid transparent;
+                 margin-left: -6px; }}
+    QCheckBox:focus {{ border: 2px solid {accent}; border-radius: 4px; }}
     QPushButton:disabled, QCheckBox:disabled, QComboBox:disabled,
     QLineEdit:disabled, QListWidget:disabled {{ color: {muted}; background: {background}; }}
     QScrollBar:vertical {{ width: 9px; background: transparent; margin: 2px 0; }}
@@ -75,21 +121,9 @@ def window_style() -> str:
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
     QMenu {{ padding: 4px; }}
-    QMenu::item {{ padding: 7px 24px 7px 12px; margin: 1px; border-radius: 4px; }}
+    QMenu::item {{ padding: 6px 24px 6px 12px; margin: 1px; border-radius: 4px; }}
     QMenu::item:selected {{ background: {selection}; }}
     QMenu::separator {{ height: 1px; background: {edge}; margin: 4px 7px; }}
-    QLabel#appTitle {{ font-size: 20px; font-weight: bold; }}
-    QLabel#groupTitle {{ color: {muted}; font-size: 12px; font-weight: bold; padding: 0 4px; }}
-    QLabel#rowTitle {{ font-size: 13px; }}
-    QLabel#rowDetail {{ color: {muted}; font-size: 12px; }}
-    QFrame#settingsGroup {{ background: {card}; border: 1px solid {hairline}; border-radius: 10px; }}
-    QFrame#rowSeparator {{ background: {hairline}; border: none; max-height: 1px; min-height: 1px; }}
-    QWidget#settingsRow {{ background: transparent; }}
-    QFrame#settingsGroup QPushButton, QFrame#settingsGroup QComboBox {{
-        border-width: 1px; min-height: 28px; padding: 2px 12px;
-    }}
-    QFrame#settingsGroup QComboBox {{ padding-right: 26px; }}
-    QFrame#settingsGroup QPushButton:focus, QFrame#settingsGroup QComboBox:focus {{ border: 2px solid {accent}; }}
     """
 
 
@@ -119,7 +153,8 @@ class CheckBox(QCheckBox):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         checked = self.isChecked()
-        stroke = accent if checked and self.isEnabled() else edge
+        # Unchecked boxes use the secondary text color so their outline stays visible (3:1).
+        stroke = accent if checked and self.isEnabled() else muted if self.isEnabled() else edge
         fill = accent if checked and self.isEnabled() else card
         painter.setPen(QPen(QColor(stroke), 1))
         painter.setBrush(QColor(fill))
@@ -129,118 +164,12 @@ class CheckBox(QCheckBox):
             y = indicator.y()
             width = indicator.width()
             height = indicator.height()
-            painter.setPen(QPen(QColor(background if self.isEnabled() else muted), 1.7,
+            painter.setPen(QPen(QColor(on_accent() if self.isEnabled() else muted), 1.7,
                                 Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             painter.drawPolyline(QPolygonF([QPointF(x + width * 0.24, y + height * 0.50),
                                             QPointF(x + width * 0.43, y + height * 0.68),
                                             QPointF(x + width * 0.75, y + height * 0.30)]))
         painter.end()
-
-
-class Switch(QAbstractButton):
-    """An on/off toggle drawn as a pill with a sliding knob."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setCheckable(True)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-
-    def sizeHint(self) -> QSize:
-        return QSize(44, 26)
-
-    def paintEvent(self, event):
-        background, card, _, muted, edge, accent, _ = colors()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        track = QRectF(3, 3, self.width() - 6, self.height() - 6)
-        on = self.isChecked()
-        if not self.isEnabled():
-            fill, border, knob = QColor(background), QColor(edge), QColor(edge)
-        elif on:
-            fill, border, knob = QColor(accent), QColor(accent), QColor(background)
-        else:
-            fill, border, knob = QColor(card), QColor(muted), QColor(muted)
-        if self.hasFocus():
-            painter.setPen(QPen(QColor(accent), 2))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2),
-                                    (self.height() - 2) / 2, (self.height() - 2) / 2)
-        painter.setPen(QPen(border, 1.2))
-        painter.setBrush(fill)
-        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
-        diameter = track.height() - 8 if on else track.height() - 10
-        x = track.right() - 4 - diameter if on else track.left() + 5
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(knob)
-        painter.drawEllipse(QRectF(x, track.center().y() - diameter / 2, diameter, diameter))
-        painter.end()
-
-
-class SettingsGroup(QWidget):
-    """A titled card of settings rows separated by hairlines."""
-
-    def __init__(self, title: str):
-        super().__init__()
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(6)
-        outer.addWidget(heading(title.upper(), "groupTitle"))
-        self.card = QFrame()
-        self.card.setObjectName("settingsGroup")
-        self._rows = QVBoxLayout(self.card)
-        self._rows.setContentsMargins(14, 4, 14, 4)
-        self._rows.setSpacing(0)
-        outer.addWidget(self.card)
-
-    def add_row(self, title: str, detail: str = "", control: QWidget | None = None) -> SettingsRow:
-        if self._rows.count():
-            separator = QFrame()
-            separator.setObjectName("rowSeparator")
-            self._rows.addWidget(separator)
-        row = SettingsRow(title, detail, control)
-        self._rows.addWidget(row)
-        return row
-
-
-class SettingsRow(QWidget):
-    """A setting's name and explanation on the left and its control on the right."""
-
-    def __init__(self, title: str, detail: str = "", control: QWidget | None = None):
-        super().__init__()
-        self.setObjectName("settingsRow")
-        self.control = control
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 10, 0, 10)
-        layout.setSpacing(16)
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        self.title = heading(title, "rowTitle")
-        self.detail = heading(detail, "rowDetail")
-        self.detail.setVisible(bool(detail))
-        text.addWidget(self.title)
-        text.addWidget(self.detail)
-        layout.addLayout(text, 1)
-        if control is not None:
-            layout.addWidget(control, 0, Qt.AlignVCenter)
-            control.setAccessibleName(title)
-            if detail:
-                control.setAccessibleDescription(detail)
-            if isinstance(control, Switch):
-                self.setCursor(Qt.PointingHandCursor)
-
-    def set_detail(self, detail: str):
-        self.detail.setText(detail)
-        self.detail.setVisible(bool(detail))
-        if self.control is not None:
-            self.control.setAccessibleDescription(detail)
-
-    def mouseReleaseEvent(self, event):
-        # Clicking the label of a switch toggles it, as with a checkbox label.
-        if isinstance(self.control, Switch) and self.control.isEnabled() and event.button() == Qt.LeftButton:
-            self.control.click()
-        super().mouseReleaseEvent(event)
 
 
 class CloseButton(QToolButton):
@@ -288,17 +217,6 @@ def heading(text: str, role: str = "pageTitle") -> QLabel:
     label.setTextFormat(Qt.PlainText)
     label.setWordWrap(True)
     return label
-
-
-def section(title: str, parent: QVBoxLayout) -> QVBoxLayout:
-    card = QFrame()
-    card.setObjectName("settingsCard")
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(15, 12, 15, 12)
-    layout.setSpacing(7)
-    layout.addWidget(heading(title, "sectionTitle"))
-    parent.addWidget(card)
-    return layout
 
 
 def toast_position(area: QRect, size: QSize, pet: QRect | None = None) -> QPoint:
