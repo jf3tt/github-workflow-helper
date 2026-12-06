@@ -1,12 +1,12 @@
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import QPointF, QRect, Qt
+from PySide6.QtGui import QEnterEvent, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu
 
 from octopet import pet
-from octopet.animation import EFFECT_MOODS, REACTION_SECONDS, SETTLING_MOODS, paint_effect, pose, transition_frame
+from octopet.animation import EFFECT_MOODS, REACTION_SECONDS, SETTLING_MOODS, paint_effect, pose
 from octopet.art import REFERENCE_SIZE, SPRITES, ArtStore
 from octopet.config import Config
 
@@ -63,22 +63,6 @@ def test_effects_paint(art, mood):
     painter.end()
 
 
-def test_blend_preserves_opaque_pixels_and_fades_the_new_silhouette(qt_app):
-    previous = QImage(2, 1, QImage.Format_RGBA8888)
-    previous.fill(Qt.transparent)
-    previous.setPixelColor(0, 0, QColor("#ff0000"))
-    target = QImage(2, 1, QImage.Format_RGBA8888)
-    target.fill(QColor("#0000ff"))
-    start, end = QPixmap.fromImage(previous), QPixmap.fromImage(target)
-    mid = transition_frame(start, end, 0.5).toImage()
-    assert mid.pixelColor(0, 0).alpha() >= 253
-    assert 120 <= mid.pixelColor(0, 0).red() <= 135
-    assert 120 <= mid.pixelColor(0, 0).blue() <= 135
-    assert 120 <= mid.pixelColor(1, 0).alpha() <= 135
-    assert transition_frame(start, end, 0.0) is start
-    assert transition_frame(start, end, 1.0) is end
-
-
 def test_pet_keeps_anchor_and_uses_intermediate_frames(art, monkeypatch):
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(pet, "time", SimpleNamespace(monotonic=lambda: clock.now))
@@ -87,20 +71,45 @@ def test_pet_keeps_anchor_and_uses_intermediate_frames(art, monkeypatch):
     widget = pet.DesktopPet(art, cfg, menu)
     widget.show()
     try:
-        original = widget.pixmap().toImage()
+        widget._hover_started = None
+        widget._render_frame()
         geometry, anchor = widget.frameGeometry(), widget.anchor_geometry()
         widget.set_mood("approval")
-        target = widget._frames[("approval", 0)].toImage()
-        assert widget.pixmap().toImage() == original
+        anticipation = QPixmap.fromImage(art.desktop_frame("anticipation", 0, 112))
+        assert widget.pixmap().toImage() == anticipation.toImage()
         clock.now = 0.1
         widget._render_frame()
-        assert widget.pixmap().toImage() not in (original, target)
+        keys = QPixmap.fromImage(art.desktop_frame("keys", 0, 112))
+        assert widget.pixmap().toImage() == keys.toImage()
         assert widget.frameGeometry() == geometry and widget.anchor_geometry() == anchor
         cfg.animate_pet = False
         widget.set_animation(False)
-        assert widget.pixmap().toImage() == target
+        target = QPixmap.fromImage(art.desktop_frame("approval", 0, 112))
+        assert widget.pixmap().toImage() == target.toImage()
     finally:
         widget.close()
+
+
+def test_cat_reaches_toward_cursor_and_resumes_mood_on_leave(art, monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(pet, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    widget = pet.DesktopPet(art, Config(pet_size=112), QMenu())
+    point = QPointF(20, 40)
+    widget.enterEvent(QEnterEvent(point, point, point))
+    assert widget._displayed == ("catch_left", 0)
+    clock.now = 0.15
+    widget._render_frame()
+    assert widget._displayed == ("catch_left", 1)
+    widget._track_cursor(90)
+    clock.now = 0.5
+    widget._render_frame()
+    assert widget._displayed == ("catch_right", 0)
+    widget.leaveEvent(pet.QEvent(pet.QEvent.Leave))
+    assert widget._displayed == ("idle", 0)
+    assert widget._inbetweens == (("catch_right", 3),)
+    clock.now = 0.6
+    widget._render_frame()
+    assert not widget._inbetweens
 
 
 def test_sprite_frames_keep_a_transparent_canvas(art):

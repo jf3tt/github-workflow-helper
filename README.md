@@ -12,7 +12,7 @@ Use the tray menu to refresh immediately, sign in, or check for updates. Setting
 
 ## Desktop pet appearance
 
-The Settings window follows the system color scheme and uses the Windows accent color. **Size** offers 56, 80, 112, and 144 px. The cat taps a paw while queued, pauses for approval, and adds a bass part when workflows run together. If one workflow fails while another is playing, the cat winces and keeps playing. A successful set ends with a final chord and a bow. After a cancelled or skipped run, the cat closes its eyes for a moment, and its card shows the result in gray. When idle, the cat glances around, stretches, touches an ear, and waves on hover. Clear **Animate the pet** to keep the current pose still.
+The Settings window follows the system color scheme and uses the Windows accent color. **Size** offers 56, 80, 112, and 144 px. The cat taps a paw while queued, pauses for approval, and adds a bass part when workflows run together. If one workflow fails while another is playing, the cat winces and keeps playing. A successful set ends with a final chord and a bow. After a cancelled or skipped run, the cat closes its eyes for a moment, and its card shows the result in gray. The cat glances around, stretches, and touches an ear while idle. Hover over the cat to make it reach for the pointer. Clear **Animate the pet** to keep the current pose still.
 
 ## Sign in to GitHub
 
@@ -29,7 +29,7 @@ A build needs a public Client ID for device sign-in. When configuring your own c
 3. Enable **Device Flow** and copy the **Client ID**.
 4. Set `client_id` in `config.json`, pass `-ClientId` to the Windows build, or set the Actions repository variable `OCTOPET_CLIENT_ID` for CI builds.
 
-The default `repo` scope lets an OAuth App read Actions runs in private repositories and also grants broader repository access. An empty `scope` limits OAuth access to public repositories. For narrower private-repository permissions, use an installed GitHub App with **Actions: Read** and **Metadata: Read**, enable device flow, and use its Client ID. Disable expiring user authorization tokens if you want Octopet to keep using a saved token without signing in again.
+The default `repo` scope lets an OAuth App read Actions runs in private repositories and also grants broader repository access. An empty `scope` limits OAuth access to public repositories. For narrower private-repository permissions, use an installed GitHub App with **Actions: Read** and **Metadata: Read**, enable device flow, and use its Client ID. Octopet automatically renews expiring sessions when GitHub provides a refresh token.
 
 ## Windows releases and updates
 

@@ -35,16 +35,16 @@ from PySide6.QtWidgets import (
 
 from . import __version__, auth, ui, updater
 from .animation import (
-    CEL_TRANSITION_SECONDS,
+    CATCH_FRAME_SECONDS,
     CELEBRATION_SECONDS,
     EFFECT_MOODS,
     IDLE_AFTER_SECONDS,
-    POSE_TRANSITION_SECONDS,
+    INBETWEEN_SECONDS,
     REACTION_SECONDS,
     SETTLING_MOODS,
+    inbetweens,
     paint_effect,
     pose,
-    transition_frame,
 )
 from .art import DESKTOP_FACE_X, REFERENCE_SIZE, ArtStore
 from .config import Config, config_path, resolve_token
@@ -152,9 +152,9 @@ class Poller(QObject):
                             except GitHubError:
                                 # Keep reporting this run when its job details are unavailable.
                                 pass
-            except AuthRequired as e:
+            except (AuthRequired, auth.SignInRequired) as e:
                 self._login, error = "", str(e)
-            except GitHubError as e:
+            except (GitHubError, auth.AuthError) as e:
                 error = str(e)
             except Exception as e:
                 error = f"{type(e).__name__}: {e}"
@@ -178,7 +178,7 @@ class Poller(QObject):
 
 class _LoginWorker(QObject):
     code_ready = Signal(str, str)  # user_code, verification_uri
-    done = Signal(str)  # token
+    done = Signal(object)  # GitHub session
     failed = Signal(str)
 
 
@@ -235,8 +235,9 @@ class LoginDialog(QDialog):
         try:
             dc = auth.request_device_code(cid, self.cfg.scope)
             self._worker.code_ready.emit(dc.user_code, dc.verification_uri)
-            token = auth.poll_for_token(cid, dc, cancelled=lambda: self._cancel)
-            self._worker.done.emit(token)
+            session = auth.poll_for_token(cid, dc, cancelled=lambda: self._cancel)
+            if not self._cancel:
+                self._worker.done.emit(session)
         except auth.AuthError as e:
             if not self._cancel:
                 self._worker.failed.emit(str(e))
@@ -259,8 +260,14 @@ class LoginDialog(QDialog):
         webbrowser.open(self._uri)
         self.status.setText(f"Code copied. Waiting for approval at {self._uri} …")
 
-    def _on_done(self, token: str):
-        where = auth.save_token(token)
+    def _on_done(self, session: auth.Session):
+        if self._cancel:
+            return
+        try:
+            where = auth.save_session(session)
+        except OSError:
+            self._on_failed("Could not save the GitHub session.")
+            return
         self.status.setText(f"Signed in. Token saved to {where}.")
         self.signed_in.emit()
         QTimer.singleShot(600, self.accept)
@@ -391,9 +398,13 @@ class DesktopPet(QLabel):
         self._dragging = False
         self._displayed: tuple[str, int] | None = None
         self._frames: dict[tuple[str, int], QPixmap] = {}
-        self._transition_from: QPixmap | None = None
+        self._inbetweens: tuple[tuple[str, int], ...] = ()
+        self._hover_started: float | None = None
+        self._hover_side = "right"
+        self._catch_side = "right"
+        self._catch_cycle = -1
         self._transition_started = 0.0
-        self._transition_duration = 0.0
+        self.setMouseTracking(True)
         self._timer = QTimer(self)
         self._timer.setInterval(25)
         self._timer.timeout.connect(self._tick)
@@ -430,7 +441,7 @@ class DesktopPet(QLabel):
             self._remember_position(self.pos() + QPoint(offset, offset), old_screen)
         self._frames.clear()
         self._displayed = None
-        self._transition_from = None
+        self._inbetweens = ()
         self._render_frame()
 
     def set_mood(self, mood: str):
@@ -446,11 +457,29 @@ class DesktopPet(QLabel):
             self._reacted_at = time.monotonic()
             self._render_frame()
 
+    def _track_cursor(self, x: float):
+        self._hover_side = "left" if x < self.width() * DESKTOP_FACE_X / REFERENCE_SIZE else "right"
+
     def enterEvent(self, event):
-        settled = self._mood in SETTLING_MOODS and time.monotonic() - self._started >= IDLE_AFTER_SECONDS
-        if (self._mood == "idle" or settled) and not self._dragging:
-            self.react("wave")
+        self._track_cursor(event.position().x())
+        self._hover_started = time.monotonic()
+        self._catch_cycle = -1
+        self._render_frame()
         super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_started = None
+        self._render_frame()
+        super().leaveEvent(event)
+
+    def _catch_frame(self, now: float) -> tuple[str, int] | None:
+        if not self._cfg.animate_pet or self._hover_started is None or self._press is not None:
+            return None
+        cycle, frame = divmod(int((now - self._hover_started) / CATCH_FRAME_SECONDS), 4)
+        if cycle != self._catch_cycle:
+            self._catch_cycle = cycle
+            self._catch_side = self._hover_side
+        return f"catch_{self._catch_side}", frame
 
     def set_animation(self, enabled: bool):
         self._reaction = ""
@@ -470,6 +499,8 @@ class DesktopPet(QLabel):
             self.update()
 
     def _effect(self) -> str:
+        if self._hover_started is not None and self._press is None:
+            return ""
         if self._reaction:
             return "chord" if self._reaction == "finale" and time.monotonic() - self._reacted_at < 0.85 else ""
         if self._mood in SETTLING_MOODS and time.monotonic() - self._started >= IDLE_AFTER_SECONDS:
@@ -484,32 +515,32 @@ class DesktopPet(QLabel):
                 self._started = now
             self._reaction = ""
         elapsed = now - (self._reacted_at if self._reaction else self._started)
-        key = pose(self._mood, elapsed if self._cfg.animate_pet else 0.0, self._reaction)
+        target = self._catch_frame(now) or pose(
+            self._mood, elapsed if self._cfg.animate_pet else 0.0, self._reaction
+        )
+        previous = self._displayed
+        self._displayed = target
+        if not self._cfg.animate_pet:
+            self._inbetweens = ()
+        elif previous is not None and previous[0] != target[0]:
+            self._inbetweens = inbetweens(previous[0], target[0])
+            self._transition_started = now
+
+        key = target
+        if self._inbetweens:
+            index = int((now - self._transition_started) / INBETWEEN_SECONDS)
+            if index < len(self._inbetweens):
+                key = self._inbetweens[index]
+            else:
+                self._inbetweens = ()
         if key not in self._frames:
             image = self._art.desktop_frame(*key, self.width())
             if image is None:
                 return
             self._frames[key] = QPixmap.fromImage(image)
-        target = self._frames[key]
-        if key != self._displayed:
-            if self._cfg.animate_pet and self.isVisible() and self._displayed is not None:
-                self._transition_from = self.pixmap()
-                self._transition_started = now
-                self._transition_duration = (
-                    CEL_TRANSITION_SECONDS if self._displayed[0] == key[0] else POSE_TRANSITION_SECONDS
-                )
-            else:
-                self._transition_from = None
-            self._displayed = key
-            if self._transition_from is None:
-                self.setPixmap(target)
-        if self._transition_from is not None:
-            progress = (now - self._transition_started) / self._transition_duration
-            if not self._cfg.animate_pet or progress >= 1.0:
-                self._transition_from = None
-                self.setPixmap(target)
-            else:
-                self.setPixmap(transition_frame(self._transition_from, target, progress))
+        pixmap = self._frames[key]
+        if self.pixmap().cacheKey() != pixmap.cacheKey():
+            self.setPixmap(pixmap)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -527,9 +558,9 @@ class DesktopPet(QLabel):
 
     def hideEvent(self, event):
         self._timer.stop()
-        if self._transition_from is not None:
-            self._transition_from = None
-            self.setPixmap(self._frames[self._displayed])
+        self._hover_started = None
+        self._inbetweens = ()
+        self._displayed = None
         super().hideEvent(event)
 
     def mousePressEvent(self, event):
@@ -539,6 +570,7 @@ class DesktopPet(QLabel):
             self._dragging = False
 
     def mouseMoveEvent(self, event):
+        self._track_cursor(event.position().x())
         if self._press is None or not event.buttons() & Qt.LeftButton:
             return
         delta = event.globalPosition().toPoint() - self._press

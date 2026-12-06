@@ -4,46 +4,45 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 from .art import EFFECTS
 
 CELEBRATION_SECONDS = 2.25
 IDLE_AFTER_SECONDS = 6.0
-REACTION_SECONDS = {"finale": 2.5, "wrong_note": 0.85, "wave": 1.0}
+REACTION_SECONDS = {"finale": 2.5, "wrong_note": 0.85}
 EFFECT_MOODS = ("piano", "ensemble", "chord", "success", "failure", "sleep")
 # Results the pet shows for a while before going back to idle gestures.
 SETTLING_MOODS = ("success", "failure", "cancelled")
 
 
-POSE_TRANSITION_SECONDS = 0.20
-CEL_TRANSITION_SECONDS = 0.075
+INBETWEEN_SECONDS = 0.085
+CATCH_FRAME_SECONDS = 0.12
+PIANO_POSES = {"piano", "waiting", "approval", "ensemble", "wrong_note", "chord", "bow"}
+BODY_INBETWEENS = {
+    "sleep": ("doze", 0),
+    "failure": ("concern", 0),
+    "stretch": ("reach", 0),
+    "ear": ("paw_up", 0),
+}
 
 
-def transition_frame(previous: QPixmap, target: QPixmap, progress: float) -> QPixmap:
-    if progress <= 0.0:
-        return previous
-    if progress >= 1.0:
-        return target
-    # Smoothstep, then blend the premultiplied colors. Overlapping opaque
-    # regions remain opaque instead of dimming midway through the transition.
-    opacity = progress * progress * (3.0 - 2.0 * progress)
-    frame = QPixmap(target.size())
-    frame.setDevicePixelRatio(target.devicePixelRatio())
-    frame.fill(Qt.transparent)
-    incoming = frame.copy()
-    painter = QPainter(incoming)
-    painter.setOpacity(opacity)
-    painter.drawPixmap(0, 0, target)
-    painter.end()
-    painter.begin(frame)
-    painter.setOpacity(1.0 - opacity)
-    painter.drawPixmap(0, 0, previous)
-    painter.setOpacity(1.0)
-    painter.setCompositionMode(QPainter.CompositionMode_Plus)
-    painter.drawPixmap(0, 0, incoming)
-    painter.end()
-    return frame
+def inbetweens(previous: str, target: str) -> tuple[tuple[str, int], ...]:
+    if target.startswith("catch_"):
+        return ()
+    if previous in PIANO_POSES:
+        if target in PIANO_POSES:
+            return (("keys", 2),) if target == "bow" else ()
+        return (("keys", 2), ("paw_up", 0))
+    if target in PIANO_POSES:
+        return (("anticipation", 0), ("keys", 0), ("keys", 1))
+    if previous.startswith("catch_"):
+        return ((previous, 3),)
+    if target in BODY_INBETWEENS:
+        return (BODY_INBETWEENS[target],)
+    if previous in BODY_INBETWEENS:
+        return (BODY_INBETWEENS[previous],)
+    return ()
 
 
 def pose(mood: str, elapsed: float, reaction: str = "") -> tuple[str, int]:

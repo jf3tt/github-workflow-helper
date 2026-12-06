@@ -16,7 +16,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from threading import Lock
 
 from .http import open_url
 
@@ -33,6 +34,28 @@ KEYRING_USER = "github-token"
 
 class AuthError(Exception):
     pass
+
+
+class SignInRequired(AuthError):
+    pass
+
+
+@dataclass(frozen=True)
+class Session:
+    access_token: str
+    refresh_token: str = ""
+    expires_at: float = 0
+    client_id: str = ""
+
+    @classmethod
+    def from_response(cls, data: dict, cid: str) -> Session:
+        expires_in = int(data.get("expires_in") or 0)
+        return cls(
+            data["access_token"],
+            data.get("refresh_token") or "",
+            time.time() + expires_in if expires_in else 0,
+            cid,
+        )
 
 
 @dataclass
@@ -84,7 +107,7 @@ def request_device_code(cid: str, scope: str) -> DeviceCode:
     )
 
 
-def poll_for_token(cid: str, code: DeviceCode, cancelled=lambda: False) -> str:
+def poll_for_token(cid: str, code: DeviceCode, cancelled=lambda: False) -> Session:
     """Block until the user approves (returns token) or it fails (raises)."""
     interval = code.interval
     deadline = time.monotonic() + code.expires_in
@@ -102,7 +125,7 @@ def poll_for_token(cid: str, code: DeviceCode, cancelled=lambda: False) -> str:
             },
         )
         if data.get("access_token"):
-            return data["access_token"]
+            return Session.from_response(data, cid)
         err = data.get("error")
         if err == "authorization_pending":
             continue
@@ -140,7 +163,7 @@ def _fallback_file():
     return config_path().with_name("token")
 
 
-def load_token() -> str:
+def _load_secret() -> str:
     kr = _keyring()
     if kr:
         try:
@@ -155,7 +178,7 @@ def load_token() -> str:
     return ""
 
 
-def save_token(token: str) -> str:
+def _save_secret(token: str) -> str:
     """Returns where it was stored (for the UI)."""
     kr = _keyring()
     if kr:
@@ -174,7 +197,7 @@ def save_token(token: str) -> str:
     return str(f)
 
 
-def clear_token() -> None:
+def _clear_secret() -> None:
     kr = _keyring()
     if kr:
         try:
@@ -184,3 +207,56 @@ def clear_token() -> None:
     f = _fallback_file()
     if f.exists():
         f.unlink()
+
+
+# Serialize credential updates inside the process. Compare again after the
+# network call so a concurrent sign-out or sign-in wins over a pending refresh.
+_session_lock = Lock()
+
+
+def _load_session() -> Session:
+    secret = _load_secret()
+    if not secret.startswith("{"):
+        return Session(secret)
+    try:
+        return Session(**json.loads(secret))
+    except (TypeError, ValueError):
+        raise SignInRequired("Saved GitHub session is unreadable. Sign in again.") from None
+
+
+def save_session(session: Session) -> str:
+    with _session_lock:
+        return _save_secret(json.dumps(asdict(session)) if session.refresh_token else session.access_token)
+
+
+def load_token() -> str:
+    with _session_lock:
+        session = _load_session()
+    if not session.refresh_token or time.time() < session.expires_at - 60:
+        return session.access_token
+    data = _post(TOKEN_URL, {
+        "client_id": session.client_id,
+        "grant_type": "refresh_token",
+        "refresh_token": session.refresh_token,
+    })
+    with _session_lock:
+        current = _load_session()
+        if current != session:
+            return current.access_token
+        if data.get("error") in ("bad_refresh_token", "invalid_grant"):
+            # Keep the access token for legacy readers, but stop retrying the
+            # rejected refresh token. The API will reject it once it expires.
+            _save_secret(session.access_token)
+            if time.time() < session.expires_at:
+                return session.access_token
+            raise SignInRequired("GitHub session expired. Sign in again.")
+        if not data.get("access_token") or not data.get("refresh_token"):
+            raise AuthError("GitHub could not refresh the session. Retrying automatically.")
+        renewed = Session.from_response(data, session.client_id)
+        _save_secret(json.dumps(asdict(renewed)))
+        return renewed.access_token
+
+
+def clear_token() -> None:
+    with _session_lock:
+        _clear_secret()

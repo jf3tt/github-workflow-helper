@@ -19,6 +19,15 @@
         ["ensemble", "ensemble", "wrong_note", "wrong_note"],
         ["chord", "chord", "bow", "bow"]
       ]
+    },
+    {
+      "file": "cat-inbetween-sprites.png",
+      "rows": [
+        ["catch_left", "catch_left", "catch_left", "catch_left"],
+        ["catch_right", "catch_right", "catch_right", "catch_right"],
+        ["anticipation", "keys", "keys", "keys"],
+        ["doze", "concern", "reach", "paw_up"]
+      ]
     }
   ],
   "effects": {
