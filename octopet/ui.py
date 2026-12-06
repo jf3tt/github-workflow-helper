@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStyle,
     QStyleOptionButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -240,6 +241,45 @@ class SettingsRow(QWidget):
         if isinstance(self.control, Switch) and self.control.isEnabled() and event.button() == Qt.LeftButton:
             self.control.click()
         super().mouseReleaseEvent(event)
+
+
+class CloseButton(QToolButton):
+    """A dismiss button whose cross is drawn at the exact center, unlike a font glyph."""
+
+    SIZE = 24
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setCursor(Qt.PointingHandCursor)
+        # Ignore inherited button styles (such as a minimum height); paintEvent draws everything.
+        self.setStyleSheet("QToolButton { min-height: 0; min-width: 0; padding: 0; border: none; }")
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        _, _, text, _, _, accent, selection = colors()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(accent), 2))
+        else:
+            painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(selection) if self.underMouse() or self.isDown() else Qt.NoBrush)
+        painter.drawRoundedRect(box, 6, 6)
+        painter.setPen(QPen(QColor(text), 1.6, Qt.SolidLine, Qt.RoundCap))
+        center = box.center()
+        arm = 4.5
+        painter.drawLine(center + QPointF(-arm, -arm), center + QPointF(arm, arm))
+        painter.drawLine(center + QPointF(-arm, arm), center + QPointF(arm, -arm))
+        painter.end()
 
 
 def heading(text: str, role: str = "pageTitle") -> QLabel:

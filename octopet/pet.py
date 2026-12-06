@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSystemTrayIcon,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -540,8 +539,9 @@ class StatusToast(QWidget):
     dismissed = Signal()
 
     WIDTH = 284
-    # Room for text beside the dismiss button.
-    TEXT_WIDTH = 220
+    # Room for the title beside the dismiss button, and for the lines below it.
+    TITLE_WIDTH = 222
+    TEXT_WIDTH = 254
     LIVE_HEIGHT = 94
 
     def __init__(self, cfg: Config, parent: QWidget | None = None):
@@ -563,30 +563,31 @@ class StatusToast(QWidget):
         self._card = QFrame()
         self._card.setObjectName("toastCard")
         outer.addWidget(self._card)
-        layout = QHBoxLayout(self._card)
-        layout.setContentsMargins(14, 7, 8, 7)
-        layout.setSpacing(8)
-        labels = QVBoxLayout()
-        labels.setSpacing(3)
-        labels.setAlignment(Qt.AlignVCenter)
+        # Text starts 14 px in; the cross is drawn so it ends about as far from the
+        # right edge, and it shares the title's line.
+        layout = QVBoxLayout(self._card)
+        layout.setContentsMargins(14, 0, 8, 0)
+        layout.setSpacing(2)
+        layout.addStretch(1)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
         self.name = ui.heading("", "toastTitle")
         self.name.setWordWrap(False)
+        title_row.addWidget(self.name, 1, Qt.AlignVCenter)
+        close = ui.CloseButton()
+        close.setAccessibleName("Dismiss notification")
+        close.setToolTip("Dismiss notification")
+        close.clicked.connect(self.dismiss)
+        title_row.addWidget(close, 0, Qt.AlignVCenter)
+        layout.addLayout(title_row)
         self.status = ui.heading("", "toastStatus")
         self.status.setWordWrap(False)
-        labels.addWidget(self.name)
-        labels.addWidget(self.status)
+        layout.addWidget(self.status)
         self.job = ui.heading("", "jobName")
         self.job.setWordWrap(False)
         self.job.setVisible(self._live)
-        labels.addWidget(self.job)
-        layout.addLayout(labels, 1)
-        close = QToolButton()
-        close.setText("×")
-        close.setAccessibleName("Dismiss notification")
-        close.setToolTip("Dismiss notification")
-        close.setFixedSize(28, 30)
-        close.clicked.connect(self.dismiss)
-        layout.addWidget(close)
+        layout.addWidget(self.job)
+        layout.addStretch(1)
         self._cfg = cfg
         self._url = ""
         self._pet: DesktopPet | None = None
@@ -600,16 +601,12 @@ class StatusToast(QWidget):
         self._reposition.timeout.connect(self._place)
 
     def _apply_theme(self):
-        _, card_color, text, _, edge, accent, selection_color = ui.colors()
+        _, card_color, text, _, edge, accent, _ = ui.colors()
         self.setStyleSheet(f"""
             QFrame#toastCard {{ background: {card_color}; border: 1px solid {edge}; border-radius: 12px; }}
             QFrame#toastCard[keyboardFocus="true"] {{ border: 2px solid {accent}; }}
             QLabel {{ color: {text}; background: transparent; }}
             QLabel#toastTitle {{ font-weight: bold; font-size: 13px; }}
-            QToolButton {{ color: {text}; background: transparent; border: 1px solid transparent;
-                           border-radius: 6px; font-size: 19px; min-height: 0; padding: 0; }}
-            QToolButton:hover {{ background: {selection_color}; }}
-            QToolButton:focus {{ border: 2px solid {accent}; }}
         """)
 
     def set_anchor(self, pet: DesktopPet, lower_card: QWidget | None = None):
@@ -652,7 +649,7 @@ class StatusToast(QWidget):
         transition = f"{readable(old_status)} → {current}" if old_status else current
         name = f"{run.repo.split('/')[-1]} · {run.workflow}"
         title = run.repo if self._live else name
-        self.name.setText(self.name.fontMetrics().elidedText(title, Qt.ElideRight, self.TEXT_WIDTH))
+        self.name.setText(self.name.fontMetrics().elidedText(title, Qt.ElideRight, self.TITLE_WIDTH))
         self.name.setToolTip(f"{run.repo} · {run.workflow}")
         summary = f"{transition} · {run.workflow}" if self._live else transition
         mood = "running" if run.active else result_mood(run)
