@@ -1,0 +1,56 @@
+{
+  "_comment": [
+    "Layout and measurements of the Classic Octocat sprite sheets.",
+    "sheets: each row lists the pose stored in its cells, in playback order.",
+    "faces: per pose and frame, the face center x, center y and width in the source cel,",
+    "measured on a reference_size cel. Poses not listed use default_face.",
+    "Every frame is scaled and moved so its face matches desktop_face.",
+    "drop: extra pixels to lower a frame after alignment (the bow lowers the head).",
+    "effects: positions of drawn effects as fractions of the pet's size."
+  ],
+  "reference_size": 224,
+  "desktop_face": {"x": 78, "y": 92, "width": 77},
+  "default_face": [[120.5, 88, 118]],
+  "sheets": [
+    {
+      "file": "classic-octocat-sprites.png",
+      "rows": [
+        ["auth", "auth", "sleep", "sleep"],
+        ["idle", "idle", "glance", "glance"],
+        ["success", "success", "failure", "failure"]
+      ]
+    },
+    {
+      "file": "classic-piano-sprites.png",
+      "rows": [["piano", "piano"], ["piano", "piano"]]
+    },
+    {
+      "file": "classic-extra-sprites.png",
+      "rows": [
+        ["waiting", "waiting", "approval", "approval"],
+        ["ensemble", "ensemble", "wrong_note", "wrong_note"],
+        ["chord", "chord", "bow", "bow"],
+        ["stretch", "ear", "wave", "wave"]
+      ]
+    }
+  ],
+  "faces": {
+    "piano": [[70, 92, 89]],
+    "waiting": [[78.5, 117.5, 74], [80, 116.5, 73]],
+    "approval": [[80.5, 114, 74], [76.5, 113.5, 72]],
+    "ensemble": [[78.5, 118.5, 74]],
+    "wrong_note": [[79.5, 118.5, 74], [79, 118.5, 75]],
+    "chord": [[78.5, 118.5, 74], [74.5, 113.5, 74]],
+    "bow": [[80.5, 147, 74], [79.5, 111.5, 78]],
+    "stretch": [[110.5, 125, 86]],
+    "ear": [[110.5, 125, 86]],
+    "wave": [[110.5, 125, 86]]
+  },
+  "drop": {"bow": [29, 0]},
+  "effects": {
+    "notes": {"x": 0.55, "y": 0.38, "spacing": 0.12},
+    "sparkles": [[0.10, 0.26], [0.52, 0.24], [0.24, 0.12]],
+    "tear": [0.41, 0.49],
+    "bubbles": [0.43, 0.43]
+  }
+}

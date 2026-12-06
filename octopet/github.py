@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -11,6 +12,14 @@ from datetime import datetime, timezone
 from .http import open_url
 
 API = "https://api.github.com"
+# Polls a cached response may go unused before it is dropped.
+CACHE_POLLS = 6
+# Look for older reruns on every few polls rather than every poll.
+SUPPLEMENTAL_EVERY = 3
+# Reuse job lists this long while their run reports no change.
+JOBS_MAX_AGE = 60.0
+# Share of the hourly limit left for the user's other GitHub tools.
+RESERVE_SHARE = 0.1
 
 
 RunKey = tuple[str, int, int]
@@ -88,6 +97,14 @@ class AuthRequired(GitHubError):
     """Token missing, expired or revoked."""
 
 
+class RateLimited(GitHubError):
+    """GitHub asked the client to wait before sending more requests."""
+
+    def __init__(self, wait: float):
+        super().__init__(f"rate limited, retrying in {max(1, round(wait))} s")
+        self.wait = wait
+
+
 def _parse_time(s: str | None):
     if not s:
         return None
@@ -100,12 +117,22 @@ class GitHubClient:
         self._etag: dict[str, str] = {}
         self._cache: dict[str, object] = {}
         self.rate_remaining: int | None = None
+        self.rate_limit: int | None = None
+        self.rate_reset: float | None = None
+        self._blocked_until = 0.0
         self._active: dict[str, set[int]] = {}
-        self._requested: set[str] = set()
+        self._polls = 0
+        self._used: dict[str, int] = {}
+        self._spent = 0
+        self._last_spent = 0
+        self._jobs: dict[RunKey, tuple[datetime | None, float, tuple[Job, ...]]] = {}
 
     def _get(self, path: str):
         url = API + path
-        self._requested.add(url)
+        wait = self._blocked_until - time.time()
+        if wait > 0:
+            raise RateLimited(wait)
+        self._used[url] = self._polls
         req = urllib.request.Request(url)
         req.add_header("Accept", "application/vnd.github+json")
         req.add_header("X-GitHub-Api-Version", "2022-11-28")
@@ -117,6 +144,7 @@ class GitHubClient:
         try:
             with open_url(req, timeout=15) as resp:
                 self._note_rate(resp.headers)
+                self._spent += 1
                 data = json.loads(resp.read().decode("utf-8"))
                 if resp.headers.get("ETag"):
                     self._etag[url] = resp.headers["ETag"]
@@ -128,31 +156,81 @@ class GitHubClient:
                 return self._cache[url]
             if e.code == 401:
                 raise AuthRequired("token expired or revoked") from e
-            if e.code == 403 and self.rate_remaining == 0:
-                raise GitHubError("rate limit exceeded") from e
+            wait = self._rate_wait(e.code, e.headers)
+            if wait is not None:
+                self._blocked_until = time.time() + wait
+                raise RateLimited(wait) from e
             if e.code == 404:
                 raise GitHubError(f"not found: {path}") from e
             raise GitHubError(f"HTTP {e.code}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise GitHubError(f"network: {e}") from e
 
+    def _rate_wait(self, code: int, headers) -> float | None:
+        """Seconds GitHub asks us to wait, or None if the error is not a rate limit."""
+        if code not in (403, 429):
+            return None
+        retry_after = headers.get("Retry-After") if headers else None
+        if retry_after:
+            try:
+                return max(1.0, float(retry_after))
+            except ValueError:
+                pass
+        if self.rate_remaining == 0:
+            return max(1.0, self.rate_reset - time.time()) if self.rate_reset else 60.0
+        # A secondary limit without Retry-After: GitHub asks for at least a minute.
+        return 60.0 if code == 429 else None
+
     def finish_poll(self):
-        """Forget cached responses for URLs this poll did not request.
+        """Close a polling cycle and forget responses that have not been used lately.
 
         Run and job URLs are unique per run, so without pruning the caches
         would keep one entry for every run seen since the app started.
         """
-        for url in self._cache.keys() - self._requested:
-            del self._cache[url]
-        for url in self._etag.keys() - self._requested:
-            del self._etag[url]
-        self._requested.clear()
+        self._polls += 1
+        stale = {url for url, poll in self._used.items() if self._polls - poll >= CACHE_POLLS}
+        for url in stale:
+            del self._used[url]
+            self._cache.pop(url, None)
+            self._etag.pop(url, None)
+        expired = time.monotonic() - 4 * JOBS_MAX_AGE
+        for key in [key for key, (_, fetched, _) in self._jobs.items() if fetched < expired]:
+            del self._jobs[key]
+        self._last_spent, self._spent = self._spent, 0
+
+    @property
+    def low_on_quota(self) -> bool:
+        if self.rate_remaining is None or not self.rate_limit:
+            return False
+        return self.rate_remaining < self.rate_limit * RESERVE_SHARE * 2
+
+    def poll_interval(self, base: float) -> float:
+        """Seconds until the next poll, stretched so the hourly limit lasts until it resets."""
+        now = time.time()
+        blocked = self._blocked_until - now
+        interval = base
+        if self.rate_remaining is not None and self.rate_reset and self.rate_limit:
+            until_reset = max(0.0, self.rate_reset - now)
+            budget = self.rate_remaining - self.rate_limit * RESERVE_SHARE
+            if budget <= 0:
+                interval = max(base, until_reset + 1)
+            elif self._last_spent:
+                # Never wait past the reset, when the full limit is available again.
+                interval = max(base, min(until_reset * self._last_spent / budget, until_reset + 1))
+        return max(interval, blocked)
 
     def _note_rate(self, headers):
-        try:
-            self.rate_remaining = int(headers.get("X-RateLimit-Remaining"))
-        except (TypeError, ValueError):
-            pass
+        if not headers:
+            return
+        for name, attribute in (
+            ("X-RateLimit-Remaining", "rate_remaining"),
+            ("X-RateLimit-Limit", "rate_limit"),
+            ("X-RateLimit-Reset", "rate_reset"),
+        ):
+            try:
+                setattr(self, attribute, int(headers.get(name)))
+            except (TypeError, ValueError):
+                pass
 
     def login(self) -> str:
         return self._get("/user").get("login", "")
@@ -204,7 +282,7 @@ class GitHubClient:
         known = {run.id: run for run in recent}
         previously_active = self._active.get(repo, set())
         unresolved = set()
-        if self.token:
+        if self.token and self._polls % SUPPLEMENTAL_EVERY == 0 and not self.low_on_quota:
             # Reruns retain their original ID and creation time, so the normal
             # recent page may omit a rerun even while other runs are active.
             for status in ACTIVE_STATUSES:
@@ -213,7 +291,7 @@ class GitHubClient:
                         current = known.get(run.id)
                         if current is None or observation_order(run) > observation_order(current):
                             known[run.id] = run
-                except AuthRequired:
+                except (AuthRequired, RateLimited):
                     raise
                 except GitHubError:
                     # Preserve the recent page if a supplemental request fails.
@@ -224,7 +302,7 @@ class GitHubClient:
                 try:
                     data = self._get(path)
                     known[run_id] = self._parse_run(repo, data)
-                except AuthRequired:
+                except (AuthRequired, RateLimited):
                     raise
                 except GitHubError as error:
                     if not str(error).startswith("not found:"):
@@ -233,6 +311,14 @@ class GitHubClient:
         return list(known.values())
 
     def active_jobs(self, run: Run) -> tuple[Job, ...]:
+        cached = self._jobs.get(run.key)
+        if cached is not None and cached[0] == run.updated and time.monotonic() - cached[1] < JOBS_MAX_AGE:
+            return cached[2]
+        jobs = self._fetch_jobs(run)
+        self._jobs[run.key] = run.updated, time.monotonic(), jobs
+        return jobs
+
+    def _fetch_jobs(self, run: Run) -> tuple[Job, ...]:
         path = f"/repos/{run.repo}/actions/runs/{run.id}/attempts/{run.attempt}/jobs"
         jobs = []
         page = 1

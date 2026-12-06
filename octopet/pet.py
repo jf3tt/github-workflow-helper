@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections import deque
-from datetime import datetime, timezone
-from pathlib import Path
+import copy
 import html
 import re
 import shutil
@@ -10,6 +8,9 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QPainter, QPixmap
@@ -35,11 +36,19 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, auth, ui, updater
-from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, IDLE_AFTER_SECONDS, REACTION_SECONDS, paint_effect, pose
+from .animation import (
+    CELEBRATION_SECONDS,
+    EFFECT_MOODS,
+    IDLE_AFTER_SECONDS,
+    REACTION_SECONDS,
+    SETTLING_MOODS,
+    paint_effect,
+    pose,
+)
 from .art import DESKTOP_FACE_X, REFERENCE_SIZE, ArtStore
 from .config import Config, config_path, resolve_token
-from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, activity_order, run_order
-
+from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, run_order
+from .tracking import Performance, RunTransitions, result_mood
 
 PET_SIZES = {
     56: "Small",
@@ -47,6 +56,18 @@ PET_SIZES = {
     112: "Large",
     144: "Extra large",
 }
+
+
+# Status text colors for dark and light mode.
+CARD_COLORS = {
+    "failure": ("#ff7b72", "#a22433"),
+    "success": ("#56d364", "#246539"),
+    "running": ("#e3b341", "#815100"),
+    "cancelled": ("#8b949e", "#57606a"),
+    "idle": ("#b1bac4", "#4b5a70"),
+}
+# Card icons for moods that have no pose of their own.
+CARD_POSES = {"running": "glance", "cancelled": "sleep"}
 
 
 def selection(cfg: Config) -> tuple[bool, tuple[str, ...]]:
@@ -85,7 +106,11 @@ class Poller(QObject):
     def _loop(self):
         while not self._stop:
             self._wake.clear()
-            current_selection = selection(self.cfg)
+            # The interface thread edits the settings and hidden runs while a
+            # poll is under way, so work from a copy taken at its start.
+            cfg = copy.deepcopy(self.cfg)
+            hidden = self.hidden_runs
+            current_selection = selection(cfg)
             recent, configured = current_selection
             load_repos = self._load_repos.is_set()
             if load_repos:
@@ -94,7 +119,7 @@ class Poller(QObject):
             batches = {}
             error = ""
             try:
-                token = resolve_token(self.cfg)
+                token = resolve_token(cfg)
                 if token != self._client.token:
                     self._client = GitHubClient(token)
                     self._login = ""
@@ -104,7 +129,7 @@ class Poller(QObject):
                     self._fetch_repositories()
                     load_repos = False
                 if recent:
-                    watched = self._client.recent_repos(self.cfg.auto_repos) if token else []
+                    watched = self._client.recent_repos(cfg.auto_repos) if token else []
                 if watched is not None:
                     self._client.retain_active_repositories(watched)
                 for repo in watched or []:
@@ -114,12 +139,12 @@ class Poller(QObject):
                         raise
                     except GitHubError as e:
                         error = str(e)
-                if self.cfg.notify or self.cfg.animate_pet:
+                if cfg.notify or cfg.animate_pet:
                     # Cards need jobs for the runs they show; the pet needs them
                     # for every active run to tell which ones await approval.
                     for batch in batches.values():
                         for run in batch:
-                            if not run.active or (not self.cfg.animate_pet and run.key in self.hidden_runs):
+                            if not run.active or (not cfg.animate_pet and run.key in hidden):
                                 continue
                             try:
                                 run.jobs = self._client.active_jobs(run)
@@ -138,7 +163,8 @@ class Poller(QObject):
             if load_repos:
                 self.repositories_loaded.emit([], error)
             self.updated.emit(current_selection, watched, self._login, batches, error, bool(self._login))
-            interval = max(self.cfg.poll_seconds, 120) if not self._client.token else self.cfg.poll_seconds
+            base = max(cfg.poll_seconds, 120) if not self._client.token else cfg.poll_seconds
+            interval = self._client.poll_interval(base)
             self._wake.wait(interval)
 
     def _fetch_repositories(self):
@@ -343,39 +369,6 @@ class RepositoryDialog(QDialog):
         return [item.text() for item in self.items.values() if item.checkState() == Qt.Checked]
 
 
-def run_state(run: Run) -> tuple[int, str, str | None]:
-    return run.attempt, run.status, run.conclusion
-
-
-class RunTransitions:
-    def __init__(self):
-        self._states: dict[str, dict[int, tuple[int, str, str | None]]] = {}
-        self._latest: dict[str, tuple[datetime, int]] = {}
-
-    def retain(self, watched: list[str]):
-        for repo in self._states.keys() - set(watched):
-            del self._states[repo]
-            self._latest.pop(repo, None)
-
-    def changes(self, repo: str, runs: list[Run]) -> list[tuple[Run, str | None]]:
-        previous = self._states.get(repo)
-        newest = self._latest.get(repo)
-        changes = []
-        for run in sorted(runs, key=run_order):
-            if previous is None:
-                continue
-            old = previous.get(run.id)
-            if old is not None and old != run_state(run):
-                prior_status = (old[2] or old[1]) if old[0] == run.attempt else None
-                changes.append((run, prior_status))
-            elif old is None and (newest is None or run_order(run) > newest):
-                changes.append((run, None))
-        self._states[repo] = {run.id: run_state(run) for run in runs}
-        if runs:
-            self._latest[repo] = max(filter(None, (newest, max(map(run_order, runs)))))
-        return changes
-
-
 class DesktopPet(QLabel):
     """An animated desktop sprite with access to the tray menu."""
 
@@ -450,7 +443,7 @@ class DesktopPet(QLabel):
             self._render_frame()
 
     def enterEvent(self, event):
-        settled = self._mood in ("success", "failure") and time.monotonic() - self._started >= IDLE_AFTER_SECONDS
+        settled = self._mood in SETTLING_MOODS and time.monotonic() - self._started >= IDLE_AFTER_SECONDS
         if (self._mood == "idle" or settled) and not self._dragging:
             self.react("wave")
         super().enterEvent(event)
@@ -475,7 +468,7 @@ class DesktopPet(QLabel):
     def _effect(self) -> str:
         if self._reaction:
             return "chord" if self._reaction == "finale" and time.monotonic() - self._reacted_at < 0.85 else ""
-        if self._mood in ("failure", "success") and time.monotonic() - self._started >= IDLE_AFTER_SECONDS:
+        if self._mood in SETTLING_MOODS and time.monotonic() - self._started >= IDLE_AFTER_SECONDS:
             return ""
         return self._mood
 
@@ -487,7 +480,7 @@ class DesktopPet(QLabel):
                 self._started = now
             self._reaction = ""
         elapsed = now - (self._reacted_at if self._reaction else self._started)
-        key = pose(self._mood, elapsed, self._reaction) if self._cfg.animate_pet else (self._mood, 0)
+        key = pose(self._mood, elapsed if self._cfg.animate_pet else 0.0, self._reaction)
         if key == self._displayed:
             return
         if key not in self._frames:
@@ -669,16 +662,8 @@ class StatusToast(QWidget):
         self.name.setText(self.name.fontMetrics().elidedText(title, Qt.ElideRight, 180))
         self.name.setToolTip(f"{run.repo} · {run.workflow}")
         summary = f"{transition} · {run.workflow}" if self._live else transition
-        if run.failed or run.conclusion == "action_required":
-            mood, color = "failure", "#ff7b72"
-        elif run.conclusion == "success":
-            mood, color = "success", "#56d364"
-        elif run.active:
-            mood, color = "running", "#e3b341"
-        else:
-            mood, color = "idle", "#b1bac4"
-        if not ui.dark_mode():
-            color = {"failure": "#a22433", "success": "#246539", "running": "#815100", "idle": "#4b5a70"}[mood]
+        mood = "running" if run.active else result_mood(run)
+        color = CARD_COLORS[mood][0 if ui.dark_mode() else 1]
         self.status.setStyleSheet(f"color:{color}; font-weight:600")
         self.status.setText(self.status.fontMetrics().elidedText(summary, Qt.ElideRight, 180))
         self.status.setToolTip(summary)
@@ -744,7 +729,7 @@ class StatusToast(QWidget):
         super().focusOutEvent(event)
 
     def refresh_icon(self):
-        art = self._art.scaled("glance" if self._mood == "running" else self._mood, 0, 36)
+        art = self._art.scaled(CARD_POSES.get(self._mood, self._mood), 0, 36)
         if art is not None:
             self.icon.setPixmap(QPixmap.fromImage(art))
 
@@ -1019,7 +1004,7 @@ class Octopet(QObject):
         self._transitions = RunTransitions()
         self._pending = deque()
         self._active_by_repo: dict[str, list[Run]] = {}
-        self._episode: dict[RunKey, str | None] = {}
+        self._performance = Performance()
         self._hidden_active: set[RunKey] = set()
         self._watched: list[str] = []
         self._login = ""
@@ -1074,7 +1059,7 @@ class Octopet(QObject):
             self._transitions = RunTransitions()
             self._pending.clear()
             self._active_by_repo.clear()
-            self._episode.clear()
+            self._performance.reset()
             self._hidden_active.clear()
             self.poller.hidden_runs = frozenset()
             self.toast.hide_card()
@@ -1092,47 +1077,10 @@ class Octopet(QObject):
         self.poller.hidden_runs = frozenset(self._hidden_active)
         runs = [run for repo_runs in batches.values() for run in repo_runs]
         active = [run for group in self._active_by_repo.values() for run in group]
-        waiting_for_approval = {
-            run.key for run in active if run.status == "waiting" or (
-                any(job.status == "waiting" for job in run.jobs or ())
-                and not any(job.status == "in_progress" for job in run.jobs or ())
-            )
-        }
-        running = sum(run.status == "in_progress" and run.key not in waiting_for_approval for run in active)
-        latest = max(runs, key=activity_order, default=None)
-        reaction = ""
-        for run in runs:
-            if run.key in self._episode and not run.active:
-                if self._episode[run.key] is None and run.failed and running:
-                    reaction = "wrong_note"
-                self._episode[run.key] = run.conclusion or run.status
-        for run in active:
-            self._episode.setdefault(run.key, None)
-        if not active and self._episode:
-            # Runs that stopped being tracked before finishing (deleted, or their
-            # repository is no longer watched) have no result to judge.
-            finished = [conclusion for conclusion in self._episode.values() if conclusion is not None]
-            if finished and all(conclusion == "success" for conclusion in finished):
-                reaction = "finale"
-            self._episode.clear()
-
-        if running:
-            mood = "ensemble" if running > 1 else "piano"
-        elif waiting_for_approval:
-            mood = "approval"
-        elif active:
-            mood = "waiting"
-        elif latest is None:
-            mood = "sleep" if error else "idle" if signed_in else "auth"
-        elif latest.failed or latest.conclusion == "action_required":
-            mood = "failure"
-        elif latest.conclusion == "success":
-            mood = "success"
-        else:
-            mood = "idle"
-        self.pet.set_mood(mood)
-        if reaction:
-            self.pet.react(reaction)
+        stage = self._performance.update(active, runs, error, signed_in)
+        self.pet.set_mood(stage.mood)
+        if stage.reaction:
+            self.pet.react(stage.reaction)
         for repo, repo_runs in batches.items():
             changes = self._transitions.changes(repo, repo_runs)
             if self.cfg.notify:

@@ -33,11 +33,25 @@ jobs:
       - if: runner.os != 'Windows'
         run: |
           pip install . pyinstaller
-          pyinstaller --noconfirm --windowed --onefile --name octopet --add-data "octopet/assets/*-sprites.png:octopet/assets" octopet/__main__.py
+          pyinstaller --noconfirm --windowed --onefile --name octopet \
+            --add-data "octopet/assets/*-sprites.png:octopet/assets" \
+            --add-data "octopet/assets/sprites.json:octopet/assets" \
+            octopet/__main__.py
+      # Name each file for its platform; the Windows updater looks for octopet.exe.
+      - name: Package
+        shell: bash
+        run: |
+          mkdir package
+          arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+          case "$RUNNER_OS" in
+            Windows) cp dist/octopet.exe package/octopet.exe ;;
+            Linux) cp dist/octopet "package/octopet-linux-$arch" ;;
+            macOS) ditto -c -k --keepParent dist/octopet.app "package/octopet-macos-$arch.zip" ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: octopet-${{ matrix.os }}
-          path: dist/*
+          path: package/*
           if-no-files-found: error
 
   release:
@@ -49,11 +63,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: octopet-windows-latest
+          pattern: octopet-*
           path: release
-      - name: Publish Windows executable
+          merge-multiple: true
+      - name: Publish executables
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" release/octopet.exe
+          gh release create "$GITHUB_REF_NAME" release/*
           --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

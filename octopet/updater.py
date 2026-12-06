@@ -16,9 +16,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from .http import open_url
-
 from . import __version__
+from .http import open_url
 
 REPO_PATTERN = r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+"
 MAX_SIZE = 200 * 1024 * 1024
