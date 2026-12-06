@@ -2,18 +2,20 @@
   "_comment": [
     "Layout and measurements of the Classic Octocat sprite sheets.",
     "sheets: each row lists the pose stored in its cells, in playback order.",
-    "faces: per pose and frame, the face center x, center y and width in the source cel,",
+    "faces: per pose and frame, the face center x, center y, width and height in the source cel,",
     "measured on a reference_size cel. Poses not listed use default_face.",
     "Every frame is scaled and moved so its face matches desktop_face.",
     "drop: extra pixels to lower a frame after alignment (the bow lowers the head).",
+    "palette: sampled fur and face colors for each sheet, used to match the idle portrait.",
     "effects: positions of drawn effects as fractions of the pet's size."
   ],
   "reference_size": 224,
-  "desktop_face": {"x": 78, "y": 92, "width": 77},
-  "default_face": [[120.5, 88, 118]],
+  "desktop_face": {"x": 78, "y": 92, "width": 77, "height": 45},
+  "default_face": [[120.5, 88, 118, 65]],
   "sheets": [
     {
       "file": "classic-octocat-sprites.png",
+      "palette": {"fur": [0, 0, 0], "face": [242, 191, 170]},
       "rows": [
         ["auth", "auth", "sleep", "sleep"],
         ["idle", "idle", "glance", "glance"],
@@ -22,10 +24,12 @@
     },
     {
       "file": "classic-piano-sprites.png",
+      "palette": {"fur": [20, 20, 19], "face": [241, 195, 173]},
       "rows": [["piano", "piano"], ["piano", "piano"]]
     },
     {
       "file": "classic-extra-sprites.png",
+      "palette": {"fur": [26, 25, 24], "face": [240, 189, 166]},
       "rows": [
         ["waiting", "waiting", "approval", "approval"],
         ["ensemble", "ensemble", "wrong_note", "wrong_note"],
@@ -35,16 +39,16 @@
     }
   ],
   "faces": {
-    "piano": [[70, 92, 89]],
-    "waiting": [[78.5, 117.5, 74], [80, 116.5, 73]],
-    "approval": [[80.5, 114, 74], [76.5, 113.5, 72]],
-    "ensemble": [[78.5, 118.5, 74]],
-    "wrong_note": [[79.5, 118.5, 74], [79, 118.5, 75]],
-    "chord": [[78.5, 118.5, 74], [74.5, 113.5, 74]],
-    "bow": [[80.5, 147, 74], [79.5, 111.5, 78]],
-    "stretch": [[110.5, 125, 86]],
-    "ear": [[110.5, 125, 86]],
-    "wave": [[110.5, 125, 86]]
+    "piano": [[70, 92, 89, 55]],
+    "waiting": [[78.5, 117.5, 74, 46], [80, 116.5, 73, 48]],
+    "approval": [[80.5, 114, 74, 53], [76.5, 113.5, 72, 58]],
+    "ensemble": [[78.5, 118.5, 74, 46]],
+    "wrong_note": [[79.5, 118.5, 74, 46], [79, 118.5, 75, 46]],
+    "chord": [[78.5, 118.5, 74, 46], [74.5, 113.5, 74, 50]],
+    "bow": [[80.5, 147, 74, 39], [79.5, 111.5, 78, 54]],
+    "stretch": [[110.5, 125, 86, 51]],
+    "ear": [[110.5, 125, 86, 51]],
+    "wave": [[110.5, 125, 86, 51]]
   },
   "drop": {"bow": [29, 0]},
   "effects": {
