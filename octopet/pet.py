@@ -191,7 +191,7 @@ class LoginDialog(QDialog):
         self.setMinimumWidth(380)
         self.setStyleSheet(ui.window_style())
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setContentsMargins(24, 24, 24, 24)
         lay.setSpacing(12)
         lay.addWidget(ui.heading("Connect to GitHub"))
         self.info = QLabel("Requesting a sign-in code from GitHub…")
@@ -199,7 +199,8 @@ class LoginDialog(QDialog):
         self.code = QLabel("")
         self.code.setAlignment(Qt.AlignCenter)
         self.code.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.code.setStyleSheet("font-family:Consolas,Menlo,monospace;font-size:29px;font-weight:bold;padding:9px")
+        self.code.setStyleSheet(
+            "font-family:'Cascadia Mono',Consolas,Menlo,monospace;font-size:28px;font-weight:600;padding:8px")
         self.code.hide()
         self.status = QLabel("")
         self.status.setWordWrap(True)
@@ -212,8 +213,8 @@ class LoginDialog(QDialog):
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         buttons.addStretch(1)
-        buttons.addWidget(cancel)
         buttons.addWidget(self.open_btn)
+        buttons.addWidget(cancel)
         for w in (self.info, self.code, self.status):
             lay.addWidget(w)
         lay.addLayout(buttons)
@@ -287,8 +288,8 @@ class RepositoryDialog(QDialog):
         self.setStyleSheet(ui.window_style())
         self.resize(480, 510)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 18, 18, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
         layout.addWidget(ui.heading("Watched repositories"))
         self.recent = ui.CheckBox(f"Automatically watch the {cfg.auto_repos} most recently pushed repositories")
         self.recent.setChecked(cfg.use_recent_repos)
@@ -841,7 +842,11 @@ class ActiveCards(QWidget):
 
 
 class SettingsDialog(QDialog):
-    WIDTH = 420
+    """Settings laid out like the Windows 11 Settings app: one card per setting,
+    grouped under short section headers. Changes apply as soon as they are made."""
+
+    WIDTH = 560
+    REPOSITORY_URL = "https://github.com/jf3tt/github-workflow-helper"
 
     def __init__(self, app: Octopet):
         super().__init__(None, Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint
@@ -853,140 +858,126 @@ class SettingsDialog(QDialog):
         cfg = app.cfg
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
 
         scroll = QScrollArea()
         scroll.setObjectName("settingsScroll")
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFocusPolicy(Qt.NoFocus)
-        layout.addWidget(scroll, 1)
+        layout.addWidget(scroll)
         body = QWidget()
         body.setObjectName("settingsBody")
         scroll.setWidget(body)
         contents = QVBoxLayout(body)
-        contents.setContentsMargins(20, 16, 20, 16)
-        contents.setSpacing(6)
+        contents.setContentsMargins(24, 20, 24, 24)
+        contents.setSpacing(4)
+        contents.addWidget(ui.heading("Settings", "pageTitle"))
 
-        def section(title: str, first: bool = False):
-            if not first:
-                contents.addSpacing(14)
-            contents.addWidget(ui.heading(title, "sectionTitle"))
-            contents.addSpacing(2)
+        def section(title: str):
+            contents.addSpacing(26)
+            contents.addWidget(ui.heading(title, "sectionHeader"))
+            contents.addSpacing(4)
 
-        def line(label: QLabel, button: QPushButton):
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            label.setWordWrap(True)
-            row.addWidget(label, 1)
-            row.addWidget(button, 0, Qt.AlignVCenter)
-            contents.addLayout(row)
+        def toggle(checked: bool, slot) -> ui.ToggleSwitch:
+            switch = ui.ToggleSwitch()
+            switch.setChecked(checked)
+            switch.toggled.connect(slot)
+            return switch
 
-        section("GitHub", first=True)
-        self.account_label = QLabel()
+        section("Account")
         self.account_button = QPushButton()
         self.account_button.clicked.connect(app._switch_account)
-        line(self.account_label, self.account_button)
-        self.repos_label = QLabel()
-        self.repos_button = QPushButton("Change…")
-        self.repos_button.setAccessibleName("Change watched repositories")
+        self.account_card = ui.SettingsCard("GitHub account", control=self.account_button)
+        contents.addWidget(self.account_card)
+        self.repos_button = QPushButton("Choose")
+        self.repos_button.setAccessibleName("Choose watched repositories")
         self.repos_button.clicked.connect(app._choose_repositories)
-        line(self.repos_label, self.repos_button)
+        self.repos_card = ui.SettingsCard("Repositories", control=self.repos_button)
+        contents.addWidget(self.repos_card)
 
         section("Notifications")
-        notify = ui.CheckBox("Show workflow notifications")
-        notify.setChecked(cfg.notify)
-        notify.toggled.connect(app._set_notify)
-        contents.addWidget(notify)
+        contents.addWidget(ui.SettingsCard(
+            "Workflow notifications", "Show a card when a run starts, waits for approval or finishes",
+            toggle(cfg.notify, app._set_notify)))
 
-        section("Desktop pet")
-        visible = ui.CheckBox("Show the pet on the desktop")
-        visible.setChecked(app.pet.isVisible())
+        section("Pet")
+        visible = toggle(app.pet.isVisible(), app._set_pet_visible)
         visible.setEnabled(app._has_tray)
-        if not app._has_tray:
-            visible.setToolTip("The pet stays visible because this system has no tray icon.")
-        visible.toggled.connect(app._set_pet_visible)
-        contents.addWidget(visible)
-        animate = ui.CheckBox("Animate the pet")
-        animate.setChecked(cfg.animate_pet)
-        animate.toggled.connect(app._set_animate_pet)
-        contents.addWidget(animate)
-        size_row = QHBoxLayout()
-        size_row.setSpacing(12)
-        size_label = QLabel("Size")
+        contents.addWidget(ui.SettingsCard(
+            "Show on desktop",
+            "Hide it to keep only the tray icon" if app._has_tray
+            else "Always shown, because this system has no tray icon",
+            visible))
+        contents.addWidget(ui.SettingsCard(
+            "Animation", "Play the piano while workflows run",
+            toggle(cfg.animate_pet, app._set_animate_pet)))
         size = ui.Dropdown()
         for pixels, label in PET_SIZES.items():
             size.addItem(f"{label} ({pixels} px)", pixels)
         size.setCurrentIndex(size.findData(cfg.pet_size))
         size.currentIndexChanged.connect(lambda: app._set_size(size.currentData()))
-        size_label.setBuddy(size)
         size.setAccessibleName("Pet size")
-        size_row.addWidget(size_label)
-        size_row.addWidget(size)
-        size_row.addStretch(1)
-        contents.addSpacing(2)
-        contents.addLayout(size_row)
+        contents.addWidget(ui.SettingsCard("Size", control=size))
 
         self.automatic = None
         self.check = None
-        self.update_label = None
+        self.check_card = None
         if app._release_repo:
             section("Updates")
-            self.automatic = ui.CheckBox("Install updates automatically")
-            self.automatic.setChecked(cfg.auto_update)
-            self.automatic.toggled.connect(app._set_auto_update)
-            contents.addWidget(self.automatic)
-            check_row = QHBoxLayout()
-            check_row.setSpacing(12)
+            self.automatic = toggle(cfg.auto_update, app._set_auto_update)
+            contents.addWidget(ui.SettingsCard(
+                "Automatic updates", "Download and install new versions in the background", self.automatic))
             self.check = QPushButton("Check now")
             self.check.setAccessibleName("Check for updates now")
             self.check.clicked.connect(lambda: app._check_updates(manual=True))
-            check_row.addWidget(self.check)
-            self.update_label = ui.heading("", "secondaryText")
-            check_row.addWidget(self.update_label, 1)
-            contents.addSpacing(2)
-            contents.addLayout(check_row)
+            self.check_card = ui.SettingsCard("Check for updates", control=self.check)
+            contents.addWidget(self.check_card)
             self.set_update_progress(app._checking_updates)
+
+        section("About")
+        icon = QLabel()
+        image = app._art.scaled("idle", 0, 64)
+        if image is not None:
+            pixmap = QPixmap.fromImage(image).scaled(
+                32 * self.devicePixelRatio(), 32 * self.devicePixelRatio(), Qt.KeepAspectRatio,
+                Qt.SmoothTransformation)
+            pixmap.setDevicePixelRatio(self.devicePixelRatio())
+            icon.setPixmap(pixmap)
+        icon.setFixedSize(32, 32)
+        url = f"https://github.com/{app._release_repo}" if app._release_repo else self.REPOSITORY_URL
+        link = QPushButton("Report a problem")
+        link.setObjectName("hyperlinkButton")
+        link.setCursor(Qt.PointingHandCursor)
+        link.setAccessibleName("Report a problem on GitHub")
+        link.clicked.connect(lambda: webbrowser.open(f"{url}/issues"))
+        contents.addWidget(ui.SettingsCard("Octopet", f"Version {__version__}", link, icon))
         contents.addStretch(1)
 
-        divider = QFrame()
-        divider.setObjectName("divider")
-        layout.addWidget(divider)
-        footer = QHBoxLayout()
-        footer.setContentsMargins(20, 12, 20, 12)
-        footer.addWidget(ui.heading(f"Octopet {__version__}", "secondaryText"))
-        footer.addStretch()
-        close = QPushButton("Close")
-        close.setDefault(True)
-        close.clicked.connect(self.close)
-        footer.addWidget(close)
-        layout.addLayout(footer)
-
         self.refresh_state()
-        self.setMinimumWidth(360)
-        self.resize(self.WIDTH, contents.totalHeightForWidth(self.WIDTH) + footer.sizeHint().height() + 6)
+        self.setMinimumWidth(400)
+        self.resize(self.WIDTH, min(720, contents.totalHeightForWidth(self.WIDTH)))
 
     def refresh_state(self):
         """Show the current account and repository selection."""
         app = self._app
         if app._signed_in and app._login:
-            self.account_label.setText(f"Signed in as <b>{html.escape(app._login)}</b>")
+            self.account_card.set_description(f"Signed in as {app._login}")
             self.account_button.setText("Sign out")
             self.account_button.setAccessibleName("Sign out of GitHub")
         else:
-            self.account_label.setText("Not signed in")
-            self.account_button.setText("Sign in…")
+            self.account_card.set_description("Not signed in")
+            self.account_button.setText("Sign in")
             self.account_button.setAccessibleName("Sign in with GitHub")
         cfg = app.cfg
         if cfg.use_recent_repos:
-            text = f"Watching {cfg.auto_repos} recently pushed repositories"
+            text = f"The {cfg.auto_repos} most recently pushed repositories"
         elif len(cfg.repos) == 1:
-            text = f"Watching {html.escape(cfg.repos[0])}"
+            text = cfg.repos[0]
         elif cfg.repos:
-            text = f"Watching {len(cfg.repos)} repositories"
+            text = f"{len(cfg.repos)} repositories"
         else:
-            text = "Not watching any repositories"
-        self.repos_label.setText(text)
+            text = "None selected"
+        self.repos_card.set_description(text)
 
     def present(self, screen):
         self.setStyleSheet(ui.window_style())
@@ -1010,12 +1001,17 @@ class SettingsDialog(QDialog):
         handle = self.windowHandle()
         if handle is not None:
             handle.requestActivate()
+        # Windows draws focus rectangles only after keyboard navigation, so do not
+        # ring the first button just because the window opened.
+        focused = self.focusWidget()
+        if focused is not None and focused.focusPolicy() != Qt.NoFocus:
+            QTimer.singleShot(0, focused.clearFocus)
 
     def set_update_progress(self, busy: bool, message: str = ""):
         if self.check is not None:
             self.automatic.setEnabled(not busy)
             self.check.setEnabled(not busy)
-            self.update_label.setText("Checking for updates…" if busy else message)
+            self.check_card.set_description("Checking for updates…" if busy else message)
 
 
 class Octopet(QObject):

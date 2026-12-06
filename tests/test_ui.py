@@ -53,3 +53,22 @@ def test_card_status_colors_are_readable(theme):
     _, surface, *_ = ui.colors()
     for dark_color, light_color in pet.CARD_COLORS.values():
         assert contrast(dark_color if theme else light_color, surface) >= 4.5
+
+
+def test_fluent_strokes_and_focus_are_visible(theme):
+    f = ui.fluent()
+    for base in (f["background"], f["card"], f["control"]):
+        assert contrast(f["strong_stroke"], base) >= 3  # toggle switch outline and knob when off
+        assert contrast(f["focus"], base) >= 3  # keyboard focus ring
+    assert contrast(f["secondary"], f["card"]) >= 4.5  # card descriptions
+
+
+def test_toggle_switch_and_settings_card(theme, qt_app):
+    switch = ui.ToggleSwitch()
+    assert switch.isCheckable() and not switch.isChecked()
+    assert switch.sizeHint().height() >= 32
+    card = ui.SettingsCard("Animation", "Play the piano", switch)
+    assert card.minimumHeight() >= 68
+    assert switch.accessibleName() == "Animation"
+    card.set_description("")
+    assert card.description.isHidden()
