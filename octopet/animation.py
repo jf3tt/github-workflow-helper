@@ -64,7 +64,7 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
             painter.setPen(Qt.NoPen)
 
     elif mood == "success":
-        for i, (x, y) in enumerate(((0.16, 0.26), (0.84, 0.24), (0.23, 0.12))):
+        for i, (x, y) in enumerate(((0.10, 0.26), (0.52, 0.24), (0.24, 0.12))):
             phase = (elapsed - i * 0.18) / 1.55
             if not 0 < phase < 1:
                 continue
@@ -85,7 +85,7 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
         if 0 < phase < 0.55:
             painter.setBrush(QColor("#73cfff"))
             painter.setOpacity(1.0 - phase / 0.55)
-            painter.drawEllipse(QPointF(0.77, 0.49 + 0.46 * phase), 0.017, 0.025)
+            painter.drawEllipse(QPointF(0.41, 0.49 + 0.46 * phase), 0.017, 0.025)
 
     elif mood == "sleep":
         for i in range(2):
@@ -95,6 +95,6 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
             painter.setPen(QPen(color, 0.013))
             painter.setBrush(Qt.NoBrush)
             radius = 0.017 + 0.018 * phase
-            painter.drawEllipse(QPointF(0.74 + 0.14 * phase, 0.43 - 0.27 * phase), radius, radius)
+            painter.drawEllipse(QPointF(0.43 + 0.14 * phase, 0.43 - 0.27 * phase), radius, radius)
 
     painter.restore()

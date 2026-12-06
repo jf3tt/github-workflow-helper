@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__, auth, ui, updater
 from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, IDLE_AFTER_SECONDS, REACTION_SECONDS, paint_effect, pose
-from .art import ArtStore
+from .art import DESKTOP_FACE_X, REFERENCE_SIZE, ArtStore
 from .config import Config, config_path, resolve_token
 from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, run_order
 
@@ -415,6 +415,12 @@ class DesktopPet(QLabel):
                   max(area.top(), min(position.y(), area.bottom() - self.height() + 1)))
         self._cfg.x, self._cfg.y = self.x(), self.y()
 
+    def anchor_geometry(self) -> QRect:
+        rect = self.frameGeometry()
+        shift = DESKTOP_FACE_X / REFERENCE_SIZE - 0.5
+        rect.translate(round(self.width() * shift), 0)
+        return rect
+
     def refresh_appearance(self):
         size = self._cfg.pet_size
         if size != self.width():
@@ -478,7 +484,7 @@ class DesktopPet(QLabel):
         if key == self._displayed:
             return
         if key not in self._frames:
-            image = self._art.scaled(*key, self.width())
+            image = self._art.desktop_frame(*key, self.width())
             if image is None:
                 return
             self._frames[key] = QPixmap.fromImage(image)
@@ -590,7 +596,7 @@ class StatusToast(QWidget):
         self._cfg = cfg
         self._mood = "idle"
         self._url = ""
-        self._pet: QWidget | None = None
+        self._pet: DesktopPet | None = None
         self._lower_card: QWidget | None = None
         self._remaining = 0
         self._timer = QTimer(self)
@@ -613,7 +619,7 @@ class StatusToast(QWidget):
             QToolButton:focus {{ border: 2px solid {accent}; }}
         """)
 
-    def set_anchor(self, pet: QWidget, lower_card: QWidget | None = None):
+    def set_anchor(self, pet: DesktopPet, lower_card: QWidget | None = None):
         self._pet = pet
         pet.installEventFilter(self)
         if lower_card is not None:
@@ -635,7 +641,7 @@ class StatusToast(QWidget):
             screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
             self.move(ui.toast_position(screen.availableGeometry(), self.size()))
             return
-        rect = anchor.frameGeometry()
+        rect = pet.anchor_geometry() if pet is not None else anchor.frameGeometry()
         if lower is not None and lower is not anchor:
             rect = rect.united(lower.frameGeometry())
         screen = QGuiApplication.screenAt(anchor.frameGeometry().center()) or anchor.screen()
@@ -842,7 +848,7 @@ class ActiveCards(QWidget):
     def _place(self):
         if not self._cards:
             return
-        rect = self._pet.frameGeometry() if self._pet.isVisible() else None
+        rect = self._pet.anchor_geometry() if self._pet.isVisible() else None
         screen = QGuiApplication.screenAt(rect.center() if rect is not None else QCursor.pos())
         area = (screen or self._pet.screen()).availableGeometry()
         full_height = self._body.minimumHeight()
