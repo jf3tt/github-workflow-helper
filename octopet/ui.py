@@ -1,9 +1,21 @@
 """Shared colors and styling for Octopet windows."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QLabel, QStyle, QStyleOptionButton, QVBoxLayout
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 
 def dark_mode() -> bool:
@@ -16,8 +28,13 @@ def colors() -> tuple[str, str, str, str, str, str, str]:
     return "#f2f5fa", "#ffffff", "#192235", "#4b5a70", "#8896aa", "#4548b8", "#e6e9fa"
 
 
+def hairline_color() -> str:
+    return "#2a3346" if dark_mode() else "#dde2ec"
+
+
 def window_style() -> str:
     background, card, text, muted, edge, accent, selection = colors()
+    hairline = hairline_color()
     return f"""
     QDialog {{ background: {background}; color: {text}; }}
     QLabel, QCheckBox {{ color: {text}; }}
@@ -60,6 +77,18 @@ def window_style() -> str:
     QMenu::item {{ padding: 7px 24px 7px 12px; margin: 1px; border-radius: 4px; }}
     QMenu::item:selected {{ background: {selection}; }}
     QMenu::separator {{ height: 1px; background: {edge}; margin: 4px 7px; }}
+    QLabel#appTitle {{ font-size: 20px; font-weight: bold; }}
+    QLabel#groupTitle {{ color: {muted}; font-size: 12px; font-weight: bold; padding: 0 4px; }}
+    QLabel#rowTitle {{ font-size: 13px; }}
+    QLabel#rowDetail {{ color: {muted}; font-size: 12px; }}
+    QFrame#settingsGroup {{ background: {card}; border: 1px solid {hairline}; border-radius: 10px; }}
+    QFrame#rowSeparator {{ background: {hairline}; border: none; max-height: 1px; min-height: 1px; }}
+    QWidget#settingsRow {{ background: transparent; }}
+    QFrame#settingsGroup QPushButton, QFrame#settingsGroup QComboBox {{
+        border-width: 1px; min-height: 28px; padding: 2px 12px;
+    }}
+    QFrame#settingsGroup QComboBox {{ padding-right: 26px; }}
+    QFrame#settingsGroup QPushButton:focus, QFrame#settingsGroup QComboBox:focus {{ border: 2px solid {accent}; }}
     """
 
 
@@ -105,6 +134,112 @@ class CheckBox(QCheckBox):
                                             QPointF(x + width * 0.43, y + height * 0.68),
                                             QPointF(x + width * 0.75, y + height * 0.30)]))
         painter.end()
+
+
+class Switch(QAbstractButton):
+    """An on/off toggle drawn as a pill with a sliding knob."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        return QSize(44, 26)
+
+    def paintEvent(self, event):
+        background, card, _, muted, edge, accent, _ = colors()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        track = QRectF(3, 3, self.width() - 6, self.height() - 6)
+        on = self.isChecked()
+        if not self.isEnabled():
+            fill, border, knob = QColor(background), QColor(edge), QColor(edge)
+        elif on:
+            fill, border, knob = QColor(accent), QColor(accent), QColor(background)
+        else:
+            fill, border, knob = QColor(card), QColor(muted), QColor(muted)
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(accent), 2))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2),
+                                    (self.height() - 2) / 2, (self.height() - 2) / 2)
+        painter.setPen(QPen(border, 1.2))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+        diameter = track.height() - 8 if on else track.height() - 10
+        x = track.right() - 4 - diameter if on else track.left() + 5
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(knob)
+        painter.drawEllipse(QRectF(x, track.center().y() - diameter / 2, diameter, diameter))
+        painter.end()
+
+
+class SettingsGroup(QWidget):
+    """A titled card of settings rows separated by hairlines."""
+
+    def __init__(self, title: str):
+        super().__init__()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+        outer.addWidget(heading(title.upper(), "groupTitle"))
+        self.card = QFrame()
+        self.card.setObjectName("settingsGroup")
+        self._rows = QVBoxLayout(self.card)
+        self._rows.setContentsMargins(14, 4, 14, 4)
+        self._rows.setSpacing(0)
+        outer.addWidget(self.card)
+
+    def add_row(self, title: str, detail: str = "", control: QWidget | None = None) -> SettingsRow:
+        if self._rows.count():
+            separator = QFrame()
+            separator.setObjectName("rowSeparator")
+            self._rows.addWidget(separator)
+        row = SettingsRow(title, detail, control)
+        self._rows.addWidget(row)
+        return row
+
+
+class SettingsRow(QWidget):
+    """A setting's name and explanation on the left and its control on the right."""
+
+    def __init__(self, title: str, detail: str = "", control: QWidget | None = None):
+        super().__init__()
+        self.setObjectName("settingsRow")
+        self.control = control
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 10, 0, 10)
+        layout.setSpacing(16)
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        self.title = heading(title, "rowTitle")
+        self.detail = heading(detail, "rowDetail")
+        self.detail.setVisible(bool(detail))
+        text.addWidget(self.title)
+        text.addWidget(self.detail)
+        layout.addLayout(text, 1)
+        if control is not None:
+            layout.addWidget(control, 0, Qt.AlignVCenter)
+            control.setAccessibleName(title)
+            if detail:
+                control.setAccessibleDescription(detail)
+            if isinstance(control, Switch):
+                self.setCursor(Qt.PointingHandCursor)
+
+    def set_detail(self, detail: str):
+        self.detail.setText(detail)
+        self.detail.setVisible(bool(detail))
+        if self.control is not None:
+            self.control.setAccessibleDescription(detail)
+
+    def mouseReleaseEvent(self, event):
+        # Clicking the label of a switch toggles it, as with a checkbox label.
+        if isinstance(self.control, Switch) and self.control.isEnabled() and event.button() == Qt.LeftButton:
+            self.control.click()
+        super().mouseReleaseEvent(event)
 
 
 def heading(text: str, role: str = "pageTitle") -> QLabel:

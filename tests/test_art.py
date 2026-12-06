@@ -1,14 +1,13 @@
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtGui import QImage, QPainter
 
 from octopet.animation import EFFECT_MOODS, REACTION_SECONDS, SETTLING_MOODS, paint_effect, pose
 from octopet.art import FACES, SPRITES, ArtStore
 
 
 @pytest.fixture(scope="module")
-def art():
-    QGuiApplication.instance() or QGuiApplication([])
+def art(qt_app):
     return ArtStore()
 
 

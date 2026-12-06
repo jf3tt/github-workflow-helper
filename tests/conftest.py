@@ -15,6 +15,14 @@ def at(hour: int, minute: int = 0) -> datetime:
     return datetime(2026, 1, 1, hour, minute, tzinfo=timezone.utc)
 
 
+@pytest.fixture(scope="session")
+def qt_app():
+    # One QApplication for the whole run: widgets need it, not a QGuiApplication.
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
 @pytest.fixture
 def make_run():
     def make(id=1, repo="o/r", status="completed", conclusion="success", attempt=1,

@@ -6,13 +6,13 @@ Octopet watches GitHub Actions in the background. When a workflow run changes st
 
 ## Choose repositories
 
-Open **Settings… → Watched repositories…** from the Octopet tray menu. Turn off automatic selection to choose repositories by checkbox, filter the list, or add a repository as `owner/repository`. Save an empty manual list to pause monitoring. You can also click the desktop pet to open the same menu. Drag the pet to move it, or turn off **Show desktop pet** in Settings to hide it. On systems without a tray, the pet stays visible so the menu is accessible.
+Open **Settings…** from the Octopet tray menu and select **Choose…** next to **Watched repositories**. The row shows which repositories Octopet watches, and the **Account** row shows who is signed in. Turn off automatic selection to choose repositories by checkbox, filter the list, or add a repository as `owner/repository`. Save an empty manual list to pause monitoring. You can also click the desktop pet to open the same menu. Drag the pet to move it, or turn off **Show on desktop** in Settings to hide it. On systems without a tray, the pet stays visible so the menu is accessible.
 
 Use the tray menu to refresh immediately, sign in, or check for updates. Settings controls workflow notifications and automatic updates.
 
 ## Desktop pet appearance
 
-The Settings window follows the system color scheme and previews Classic Octocat. **Size** offers 56, 80, 112, and 144 px. Octocat taps a tentacle while queued, pauses for approval, and adds a bass part when workflows run together. If one workflow fails while another is playing, Octocat winces and keeps playing. A successful set ends with a final chord and a bow. After a cancelled or skipped run, Octocat closes its eyes for a moment, and its card shows the result in gray. When idle, Octocat glances around, stretches, touches an ear, and waves on hover. Clear **Animate desktop pet** to keep the current pose still.
+The Settings window follows the system color scheme and previews Classic Octocat. **Size** offers 56, 80, 112, and 144 px. Octocat taps a tentacle while queued, pauses for approval, and adds a bass part when workflows run together. If one workflow fails while another is playing, Octocat winces and keeps playing. A successful set ends with a final chord and a bow. After a cancelled or skipped run, Octocat closes its eyes for a moment, and its card shows the result in gray. When idle, Octocat glances around, stretches, touches an ear, and waves on hover. Turn off **Animation** to keep the current pose still.
 
 ## Sign in to GitHub
 

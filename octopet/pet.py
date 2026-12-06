@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -858,106 +857,131 @@ class ActiveCards(QWidget):
 
 
 class SettingsDialog(QDialog):
+    WIDTH = 460
+
     def __init__(self, app: Octopet):
         super().__init__(None, Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint
                          | Qt.WindowMinimizeButtonHint | Qt.WindowCloseButtonHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowTitle("Octopet Settings")
         self.setStyleSheet(ui.window_style())
-        self.setMinimumSize(370, 300)
-        self.resize(460, 656)
         self._app = app
         cfg = app.cfg
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 12, 18, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         scroll = QScrollArea()
         scroll.setObjectName("settingsScroll")
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFocusPolicy(Qt.NoFocus)
-        layout.addWidget(scroll, 1)
+        layout.addWidget(scroll)
         body = QWidget()
         body.setObjectName("settingsBody")
         scroll.setWidget(body)
         contents = QVBoxLayout(body)
-        contents.setContentsMargins(2, 0, 4, 0)
-        contents.setSpacing(10)
+        contents.setContentsMargins(20, 20, 20, 20)
+        contents.setSpacing(18)
 
         header = QHBoxLayout()
-        title = QVBoxLayout()
-        title.setSpacing(4)
-        title.addWidget(ui.heading("Settings"))
-        title.addWidget(ui.heading("Changes are saved automatically.", "secondaryText"))
-        header.addLayout(title, 1)
+        header.setSpacing(14)
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedSize(62, 62)
-        self.preview.setAccessibleName("Octocat preview")
+        self.preview.setFixedSize(56, 56)
+        self.preview.setAccessibleName("Octocat")
         header.addWidget(self.preview)
-        self.refresh_preview()
+        title = QVBoxLayout()
+        title.setSpacing(2)
+        title.addStretch()
+        title.addWidget(ui.heading("Octopet", "appTitle"))
+        title.addWidget(ui.heading(f"Version {__version__} · Changes save automatically", "rowDetail"))
+        title.addStretch()
+        header.addLayout(title, 1)
         contents.addLayout(header)
+        self.refresh_preview()
 
-        appearance = ui.section("Appearance", contents)
-        form = QFormLayout()
-        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        form.setHorizontalSpacing(16)
-        form.setVerticalSpacing(8)
-        appearance.addLayout(form)
-        size = ui.Dropdown()
-        for pixels, label in PET_SIZES.items():
-            size.addItem(f"{label} ({pixels} px)", pixels)
-        size.setCurrentIndex(size.findData(cfg.pet_size))
-        size.currentIndexChanged.connect(lambda: app._set_size(size.currentData()))
-        form.addRow("Si&ze", size)
+        account = ui.SettingsGroup("GitHub")
+        self.account_button = QPushButton()
+        self.account_button.clicked.connect(app._switch_account)
+        self.account_row = account.add_row("Account", "", self.account_button)
+        self.repos_button = QPushButton("Choose…")
+        self.repos_button.clicked.connect(app._choose_repositories)
+        self.repos_row = account.add_row("Watched repositories", "", self.repos_button)
+        contents.addWidget(account)
 
-        visible = ui.CheckBox("Show desktop pet")
+        notifications = ui.SettingsGroup("Notifications")
+        notify = ui.Switch()
+        notify.setChecked(cfg.notify)
+        notify.toggled.connect(app._set_notify)
+        notifications.add_row("Workflow cards", "Status changes and active workflows, shown by the pet.", notify)
+        contents.addWidget(notifications)
+
+        desktop = ui.SettingsGroup("Desktop pet")
+        visible = ui.Switch()
         visible.setChecked(app.pet.isVisible())
         visible.setEnabled(app._has_tray)
         visible.toggled.connect(app._set_pet_visible)
-        form.addRow(visible)
-
-        animate = ui.CheckBox("Animate desktop pet")
+        desktop.add_row("Show on desktop",
+                        "Drag the pet to move it. Click it to open the menu." if app._has_tray
+                        else "Always shown, because this system has no tray.", visible)
+        animate = ui.Switch()
         animate.setChecked(cfg.animate_pet)
         animate.toggled.connect(app._set_animate_pet)
-        form.addRow(animate)
-
-        options = ui.section("Monitoring", contents)
-        repos = QPushButton("Watched repositories…")
-        repos.clicked.connect(app._choose_repositories)
-        options.addWidget(repos)
-        notifications = ui.CheckBox("Show workflow status notifications")
-        notifications.setChecked(cfg.notify)
-        notifications.toggled.connect(app._set_notify)
-        options.addWidget(notifications)
+        desktop.add_row("Animation", "Play the piano, react to results and fidget when idle.", animate)
+        size = ui.Dropdown()
+        for pixels, label in PET_SIZES.items():
+            size.addItem(f"{label} · {pixels} px", pixels)
+        size.setCurrentIndex(size.findData(cfg.pet_size))
+        size.setMinimumWidth(150)
+        size.currentIndexChanged.connect(lambda: app._set_size(size.currentData()))
+        desktop.add_row("Size", "", size)
+        contents.addWidget(desktop)
 
         self.automatic = None
         self.check = None
-        self.update_status = None
+        self.update_row = None
         if app._release_repo:
-            update_options = ui.section("Updates", contents)
-            self.automatic = ui.CheckBox("Install updates automatically")
+            updates = ui.SettingsGroup("Updates")
+            self.automatic = ui.Switch()
             self.automatic.setChecked(cfg.auto_update)
             self.automatic.toggled.connect(app._set_auto_update)
-            update_options.addWidget(self.automatic)
-            self.check = QPushButton("Check for updates")
+            updates.add_row("Install updates automatically", "Checks GitHub releases every six hours.",
+                            self.automatic)
+            self.check = QPushButton("Check now")
             self.check.clicked.connect(lambda: app._check_updates(manual=True))
-            update_options.addWidget(self.check)
-            self.update_status = ui.heading("", "secondaryText")
-            self.update_status.hide()
-            update_options.addWidget(self.update_status)
+            self.update_row = updates.add_row("Check for updates", "", self.check)
+            contents.addWidget(updates)
             self.set_update_progress(app._checking_updates)
 
         contents.addStretch()
-        footer = QHBoxLayout()
-        footer.addWidget(ui.heading(f"Octopet {__version__}", "secondaryText"))
-        footer.addStretch()
-        close = QDialogButtonBox(QDialogButtonBox.Close)
-        close.button(QDialogButtonBox.Close).setObjectName("primaryButton")
-        close.rejected.connect(self.close)
-        footer.addWidget(close)
-        layout.addLayout(footer)
+        self.refresh_state()
+        # Open without a focused control; Tab still reaches every setting.
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMinimumWidth(380)
+        self.resize(self.WIDTH, contents.totalHeightForWidth(self.WIDTH) + 4)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.setFocus(Qt.OtherFocusReason)
+
+    def refresh_state(self):
+        """Show the current account and repository selection."""
+        app = self._app
+        if app._signed_in and app._login:
+            self.account_row.set_detail(f"Signed in as @{app._login}")
+            self.account_button.setText("Sign out")
+        else:
+            self.account_row.set_detail("Sign in to watch your repositories.")
+            self.account_button.setText("Sign in…")
+        cfg = app.cfg
+        if cfg.use_recent_repos:
+            detail = f"The {cfg.auto_repos} most recently pushed"
+        elif cfg.repos:
+            count = len(cfg.repos)
+            detail = cfg.repos[0] if count == 1 else f"{cfg.repos[0]} and {count - 1} more"
+        else:
+            detail = "None, so monitoring is paused"
+        self.repos_row.set_detail(detail)
 
     def present(self, screen):
         self.setStyleSheet(ui.window_style())
@@ -983,7 +1007,7 @@ class SettingsDialog(QDialog):
             handle.requestActivate()
 
     def refresh_preview(self):
-        image = self._app._art.scaled("idle", 0, 62)
+        image = self._app._art.scaled("idle", 0, 56)
         if image is not None:
             self.preview.setPixmap(QPixmap.fromImage(image))
 
@@ -991,8 +1015,7 @@ class SettingsDialog(QDialog):
         if self.check is not None:
             self.automatic.setEnabled(not busy)
             self.check.setEnabled(not busy)
-            self.update_status.setText("Checking for updates…" if busy else message)
-            self.update_status.setVisible(busy or bool(message))
+            self.update_row.set_detail("Checking…" if busy else message or "See whether a newer release is out.")
 
 
 class Octopet(QObject):
@@ -1065,6 +1088,8 @@ class Octopet(QObject):
             self.toast.hide_card()
             self._refresh_live()
         self._login, self._signed_in = login, signed_in
+        if self._settings is not None:
+            self._settings.refresh_state()
         if watched is not None:
             self._watched = watched
             self._transitions.retain(watched)
@@ -1264,6 +1289,8 @@ class Octopet(QObject):
                 self.toast.hide_card()
                 self._refresh_live()
             self.poller.refresh()
+            if self._settings is not None:
+                self._settings.refresh_state()
         dialog.deleteLater()
 
 
