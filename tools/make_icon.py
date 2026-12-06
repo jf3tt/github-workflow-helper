@@ -1,21 +1,14 @@
-"""Render the pet sprite into assets/octopet.ico (multi-size) for the Windows exe."""
+"""Render the Classic Octocat into the Windows executable icon."""
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtGui import QGuiApplication
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from octopet import sprites  # noqa: E402
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+from octopet.art import ArtStore  # noqa: E402
 
 app = QGuiApplication(sys.argv)
-size = 256
-img = QImage(size, size, QImage.Format_ARGB32)
-img.fill(Qt.transparent)
-px = 9
-p = QPainter(img)
-sprites.paint_pet(p, (size - sprites.GRID_W * px) / 2, (size - sprites.GRID_H * px) / 2, px, "open", 0, blush=True)
-p.end()
-out = Path(__file__).resolve().parents[1] / "assets" / "octopet.ico"
-ok = img.save(str(out), "ICO")
-print(out, ok)
+image = ArtStore().scaled("idle", 0, 256)
+if image is None or not image.save(str(root / "assets" / "octopet.ico"), "ICO"):
+    raise SystemExit("Could not save the Classic Octocat icon")

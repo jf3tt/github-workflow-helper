@@ -34,9 +34,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __version__, auth, sprites, ui, updater
-from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, paint_effect, pose
-from .art import DEFAULT_SKIN, PIANO_FRAMES, SKINS, ArtStore
+from . import __version__, auth, ui, updater
+from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, REACTION_SECONDS, paint_effect, pose
+from .art import ArtStore
 from .config import Config, config_path, resolve_token
 from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, run_order
 
@@ -118,9 +118,11 @@ class Poller(QObject):
                         raise
                     except GitHubError as e:
                         error = str(e)
-                if self.cfg.notify:
+                if self.cfg.notify or self.cfg.animate_pet:
                     for batch in batches.values():
-                        current = active_run(batch, self.hidden_runs)
+                        current = active_run(batch, self.hidden_runs) if self.cfg.notify else None
+                        if current is None and self.cfg.animate_pet:
+                            current = active_run(batch)
                         if current is not None:
                             try:
                                 current.jobs = self._client.active_jobs(current)
@@ -389,6 +391,8 @@ class DesktopPet(QLabel):
         self._art, self._cfg, self._menu = art, cfg, menu
         self._mood = "idle"
         self._started = time.monotonic()
+        self._reaction = ""
+        self._reacted_at = self._started
         self._press: QPoint | None = None
         self._origin = QPoint()
         self._dragging = False
@@ -429,10 +433,23 @@ class DesktopPet(QLabel):
     def set_mood(self, mood: str):
         if mood != self._mood:
             self._mood = mood
+            self._reaction = ""
             self._started = time.monotonic()
             self._render_frame()
 
+    def react(self, reaction: str):
+        if self._cfg.animate_pet:
+            self._reaction = reaction
+            self._reacted_at = time.monotonic()
+            self._render_frame()
+
+    def enterEvent(self, event):
+        if self._mood == "idle" and not self._dragging:
+            self.react("wave")
+        super().enterEvent(event)
+
     def set_animation(self, enabled: bool):
+        self._reaction = ""
         self._started = time.monotonic()
         self._timer.stop()
         if enabled and self.isVisible():
@@ -442,34 +459,30 @@ class DesktopPet(QLabel):
 
     def _tick(self):
         self._render_frame()
-        if self._mood in EFFECT_MOODS and (
-            self._mood != "success" or time.monotonic() - self._started < CELEBRATION_SECONDS + 0.15
+        effect = self._effect()
+        if effect in EFFECT_MOODS and (
+            effect != "success" or time.monotonic() - self._started < CELEBRATION_SECONDS + 0.15
         ):
             self.update()
 
+    def _effect(self) -> str:
+        if self._reaction:
+            return "chord" if self._reaction == "finale" and time.monotonic() - self._reacted_at < 0.85 else ""
+        return self._mood
+
     def _render_frame(self):
-        elapsed = time.monotonic() - self._started
-        if self._mood == "running" and self._art.has_piano(self._cfg.pet_skin):
-            key = ("piano", int(elapsed * 6) % PIANO_FRAMES if self._cfg.animate_pet else 0)
-        else:
-            key = pose(self._mood, elapsed, self._art) if self._cfg.animate_pet else (self._mood, 0)
-        frame = key[1]
+        now = time.monotonic()
+        if self._reaction and now - self._reacted_at >= REACTION_SECONDS[self._reaction]:
+            self._reaction = ""
+        elapsed = now - (self._reacted_at if self._reaction else self._started)
+        key = pose(self._mood, elapsed, self._reaction) if self._cfg.animate_pet else (self._mood, 0)
         if key == self._displayed:
             return
         if key not in self._frames:
-            image = self._art.scaled(self._cfg.pet_skin, *key, self.width())
-            if image is not None:
-                pixmap = QPixmap.fromImage(image)
-            else:
-                pixmap = QPixmap(self.size())
-                pixmap.fill(Qt.transparent)
-                painter = QPainter(pixmap)
-                pixel = self.width() / 36
-                sprites.paint_pet(painter, (self.width() - sprites.GRID_W * pixel) / 2,
-                                  (self.height() - sprites.GRID_H * pixel) / 2, pixel,
-                                  tentacle_frame=frame)
-                painter.end()
-            self._frames[key] = pixmap
+            image = self._art.scaled(*key, self.width())
+            if image is None:
+                return
+            self._frames[key] = QPixmap.fromImage(image)
         self.setPixmap(self._frames[key])
         self._displayed = key
 
@@ -483,8 +496,8 @@ class DesktopPet(QLabel):
         super().paintEvent(event)
         if self._cfg.animate_pet:
             painter = QPainter(self)
-            effect = "piano" if self._displayed and self._displayed[0] == "piano" else self._mood
-            paint_effect(painter, effect, time.monotonic() - self._started, self.width())
+            start = self._reacted_at if self._reaction else self._started
+            paint_effect(painter, self._effect(), time.monotonic() - start, self.width())
             painter.end()
 
     def hideEvent(self, event):
@@ -510,6 +523,7 @@ class DesktopPet(QLabel):
             return
         self._press = None
         if self._dragging:
+            self._dragging = False
             screen = QGuiApplication.screenAt(event.globalPosition().toPoint()) or self.screen()
             self._remember_position(self.pos(), screen)
             self._cfg.save()
@@ -676,7 +690,7 @@ class StatusToast(QWidget):
         self.setAccessibleName(f"{name}: {transition}. {details}".rstrip())
         self.setAccessibleDescription("Open the workflow run on GitHub.")
         self._mood = mood
-        self.refresh_skin()
+        self.refresh_icon()
         self._url = run.url
         self.setCursor(Qt.PointingHandCursor if self._url else Qt.ArrowCursor)
         if self._live:
@@ -717,8 +731,8 @@ class StatusToast(QWidget):
         self._card.style().polish(self._card)
         super().focusOutEvent(event)
 
-    def refresh_skin(self):
-        art = self._art.scaled(self._cfg.pet_skin, self._mood, 0, 36)
+    def refresh_icon(self):
+        art = self._art.scaled("glance" if self._mood == "running" else self._mood, 0, 36)
         if art is not None:
             self.icon.setPixmap(QPixmap.fromImage(art))
 
@@ -819,10 +833,6 @@ class ActiveCards(QWidget):
             self._placement.stop()
             self.hide()
 
-    def refresh_skin(self):
-        for card in self._cards.values():
-            card.refresh_skin()
-
     def eventFilter(self, watched, event):
         if watched is self._pet and self.isVisible() and event.type() in (
             QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide
@@ -886,7 +896,7 @@ class SettingsDialog(QDialog):
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setFixedSize(62, 62)
-        self.preview.setAccessibleName("Selected skin preview")
+        self.preview.setAccessibleName("Octocat preview")
         header.addWidget(self.preview)
         self.refresh_preview()
         contents.addLayout(header)
@@ -897,19 +907,6 @@ class SettingsDialog(QDialog):
         form.setHorizontalSpacing(16)
         form.setVerticalSpacing(8)
         appearance.addLayout(form)
-        skin = ui.Dropdown()
-        for key, (label, _, _) in SKINS.items():
-            if app._art.available(key):
-                skin.addItem(label, key)
-                if key == "gopher":
-                    skin.setItemData(skin.count() - 1, "Go Gopher by Renée French (CC BY 4.0).", Qt.ToolTipRole)
-        index = skin.findData(cfg.pet_skin)
-        if index >= 0:
-            skin.setCurrentIndex(index)
-        skin.setEnabled(skin.count() > 0)
-        skin.currentIndexChanged.connect(lambda: app._set_skin(skin.currentData()))
-        form.addRow("&Skin", skin)
-
         size = ui.Dropdown()
         for pixels, label in PET_SIZES.items():
             size.addItem(f"{label} ({pixels} px)", pixels)
@@ -983,7 +980,7 @@ class SettingsDialog(QDialog):
             handle.requestActivate()
 
     def refresh_preview(self):
-        image = self._app._art.scaled(self._app.cfg.pet_skin, "idle", 0, 62)
+        image = self._app._art.scaled("idle", 0, 62)
         if image is not None:
             self.preview.setPixmap(QPixmap.fromImage(image))
 
@@ -1004,6 +1001,7 @@ class Octopet(QObject):
         self._transitions = RunTransitions()
         self._pending = deque()
         self._active_by_repo: dict[str, list[Run]] = {}
+        self._episode: dict[RunKey, str | None] = {}
         self._hidden_active: set[RunKey] = set()
         self._watched: list[str] = []
         self._login = ""
@@ -1014,16 +1012,10 @@ class Octopet(QObject):
         self._release_repo = updater.release_repository()
         self._checking_updates = False
         self._art = ArtStore()
-        if not isinstance(cfg.pet_skin, str) or not self._art.available(cfg.pet_skin):
-            cfg.pet_skin = DEFAULT_SKIN
         if type(cfg.pet_size) is not int or cfg.pet_size not in PET_SIZES:
             cfg.pet_size = 80
-        icon_pixels = QPixmap(56, 52)
-        icon_pixels.fill(Qt.transparent)
-        painter = QPainter(icon_pixels)
-        sprites.paint_pet(painter, 2, 2, 2)
-        painter.end()
-        icon = QIcon(icon_pixels)
+        icon_image = self._art.scaled("idle", 0, 64)
+        icon = QIcon(QPixmap.fromImage(icon_image)) if icon_image is not None else QIcon()
         self.toast = StatusToast(self._art, cfg)
         self.toast.dismissed.connect(self._next_toast)
         self.poller = Poller(cfg)
@@ -1061,6 +1053,7 @@ class Octopet(QObject):
             self._transitions = RunTransitions()
             self._pending.clear()
             self._active_by_repo.clear()
+            self._episode.clear()
             self._hidden_active.clear()
             self.poller.hidden_runs = frozenset()
             self.toast.hide_card()
@@ -1077,13 +1070,36 @@ class Octopet(QObject):
             self._hidden_active.difference_update(run.key for run in runs if not run.active)
         self.poller.hidden_runs = frozenset(self._hidden_active)
         runs = [run for repo_runs in batches.values() for run in repo_runs]
-        latest = active_run(run for group in self._active_by_repo.values() for run in group)
-        if latest is None:
-            latest = max(runs, key=run_order, default=None)
-        if latest is None:
+        active = [run for group in self._active_by_repo.values() for run in group]
+        waiting_for_approval = {
+            run.key for run in active if run.status == "waiting" or (
+                any(job.status == "waiting" for job in run.jobs or ())
+                and not any(job.status == "in_progress" for job in run.jobs or ())
+            )
+        }
+        running = sum(run.status == "in_progress" and run.key not in waiting_for_approval for run in active)
+        latest = max(runs, key=run_order, default=None)
+        reaction = ""
+        for run in runs:
+            if run.key in self._episode and not run.active:
+                if self._episode[run.key] is None and run.failed and running:
+                    reaction = "wrong_note"
+                self._episode[run.key] = run.conclusion or run.status
+        for run in active:
+            self._episode.setdefault(run.key, None)
+        if not active and self._episode:
+            if all(conclusion == "success" for conclusion in self._episode.values()):
+                reaction = "finale"
+            self._episode.clear()
+
+        if running:
+            mood = "ensemble" if running > 1 else "piano"
+        elif waiting_for_approval:
+            mood = "approval"
+        elif active:
+            mood = "waiting"
+        elif latest is None:
             mood = "sleep" if error else "idle" if signed_in else "auth"
-        elif latest.active:
-            mood = "running"
         elif latest.failed or latest.conclusion == "action_required":
             mood = "failure"
         elif latest.conclusion == "success":
@@ -1091,8 +1107,10 @@ class Octopet(QObject):
         else:
             mood = "idle"
         self.pet.set_mood(mood)
-        for repo, runs in batches.items():
-            changes = self._transitions.changes(repo, runs)
+        if reaction:
+            self.pet.react(reaction)
+        for repo, repo_runs in batches.items():
+            changes = self._transitions.changes(repo, repo_runs)
             if self.cfg.notify:
                 self._pending.extend(change for change in changes if not change[0].active)
         self._refresh_live()
@@ -1157,15 +1175,6 @@ class Octopet(QObject):
     def _set_animate_pet(self, enabled: bool):
         self.cfg.animate_pet = enabled
         self.pet.set_animation(enabled)
-        self.cfg.save()
-
-    def _set_skin(self, skin: str):
-        self.cfg.pet_skin = skin
-        self.pet.refresh_appearance()
-        self.toast.refresh_skin()
-        self.live_cards.refresh_skin()
-        if self._settings is not None:
-            self._settings.refresh_preview()
         self.cfg.save()
 
     def _set_size(self, size: int):

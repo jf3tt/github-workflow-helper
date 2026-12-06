@@ -6,21 +6,36 @@ import math
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
-from .art import ArtStore
-
 CELEBRATION_SECONDS = 2.25
-EFFECT_MOODS = ("piano", "running", "success", "failure", "sleep")
+REACTION_SECONDS = {"finale": 2.5, "wrong_note": 0.85, "wave": 1.0}
+EFFECT_MOODS = ("piano", "ensemble", "chord", "success", "failure", "sleep")
 
 
-def pose(mood: str, elapsed: float, art: ArtStore) -> tuple[str, int]:
+def pose(mood: str, elapsed: float, reaction: str = "") -> tuple[str, int]:
+    if reaction == "finale":
+        if elapsed < 0.85:
+            return "chord", int(elapsed >= 0.38)
+        return "bow", int(elapsed >= 1.75)
+    if reaction:
+        return reaction, int(elapsed * 5) % 2
     if mood == "idle":
-        phase = elapsed % 7
+        phase = elapsed % 18
         if 2.5 <= phase < 3.15:
-            return "running", 0
+            return "glance", 0
         if 4.5 <= phase < 5.15:
-            return "running", 1
-        return "idle", int(6.65 <= phase < 6.85)
-    return mood, art.frame(mood, elapsed)
+            return "glance", 1
+        if 8.0 <= phase < 9.1:
+            return "stretch", 0
+        if 13.0 <= phase < 13.8:
+            return "ear", 0
+        return "idle", int(6.65 <= phase < 6.85 or 16.6 <= phase < 16.8)
+    if mood == "piano":
+        return mood, int(elapsed * 6) % 4
+    if mood == "ensemble":
+        return mood, int(elapsed * 5) % 2
+    if mood in ("waiting", "approval", "sleep", "success", "failure"):
+        return mood, int(elapsed * (3 if mood == "waiting" else 1.3)) % 2
+    return mood, int(elapsed % 4 >= 3.8)
 
 
 def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
@@ -31,10 +46,10 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
     painter.scale(size, size)
     painter.setPen(Qt.NoPen)
 
-    if mood == "piano":
-        for i in range(2):
+    if mood in ("piano", "ensemble", "chord"):
+        for i in range(3 if mood == "ensemble" else 2):
             phase = (elapsed / 1.35 + i * 0.5) % 1
-            color = QColor(("#a4aaff", "#e3b341")[i])
+            color = QColor(("#a4aaff", "#e3b341", "#76dad0")[i])
             color.setAlphaF(0.92 * math.sin(math.pi * phase))
             x = 0.55 + i * 0.12 + 0.07 * phase
             y = 0.38 - phase * 0.25
@@ -44,14 +59,6 @@ def paint_effect(painter: QPainter, mood: str, elapsed: float, size: int):
             painter.drawLine(QPointF(x + 0.018, y), QPointF(x + 0.018, y - 0.075))
             painter.drawLine(QPointF(x + 0.018, y - 0.075), QPointF(x + 0.051, y - 0.057))
             painter.setPen(Qt.NoPen)
-
-    elif mood == "running":
-        lead = int(elapsed * 7) % 3
-        for i in range(3):
-            color = QColor("#e3b341")
-            color.setAlphaF((1.0, 0.38, 0.18)[(lead - i) % 3])
-            painter.setBrush(color)
-            painter.drawEllipse(QPointF(0.79 + i * 0.064, 0.19), 0.018, 0.018)
 
     elif mood == "success":
         for i, (x, y) in enumerate(((0.16, 0.26), (0.84, 0.24), (0.23, 0.12))):

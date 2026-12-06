@@ -1,6 +1,6 @@
 # Octopet
 
-Octopet watches GitHub Actions in the background. When a workflow run changes status, a compact card above the desktop pet shows the repository, workflow, and transition. It follows the pet when you move it and appears below if there is no room above. Hover to pause dismissal, click the card to open the run on GitHub, or use × to dismiss it. With the pet hidden, notifications appear in the screen corner. An active workflow has a persistent card with the workflow status and current job. Close it to hide that attempt, even if its status changes. Each watched repository with an active workflow gets its own card. Cards stack above the pet and scroll when space runs out. Within a repository, the card prioritizes a running workflow, then the most recent run. While an Octocat skin is selected, the pet plays a grand piano throughout active workflows.
+Octopet watches GitHub Actions in the background. When a workflow run changes status, a compact card above the desktop pet shows the repository, workflow, and transition. It follows the pet when you move it and appears below if there is no room above. Hover to pause dismissal, click the card to open the run on GitHub, or use × to dismiss it. With the pet hidden, notifications appear in the screen corner. An active workflow has a persistent card with the workflow status and current job. Close it to hide that attempt, even if its status changes. Each watched repository with an active workflow gets its own card. Cards stack above the pet and scroll when space runs out. Within a repository, the card prioritizes a running workflow, then the most recent run. Octocat plays a grand piano while workflows run.
 
 [Download Octopet for Windows](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe)
 
@@ -12,9 +12,7 @@ Use the tray menu to refresh immediately, sign in, or check for updates. Setting
 
 ## Desktop pet appearance
 
-The Settings window follows the system color scheme and previews the selected skin. In **Settings…**, use **Skin** to choose **Pixel Octocat**, **Classic Octocat**, or **Go Gopher**. **Size** offers 56, 80, 112, and 144 px. The desktop pet updates immediately and remembers both settings. Notifications use the selected character at their usual compact size. The pet glances around when idle, plays a grand piano while a run is active (the Gopher shows animated dots), sparkles on success, sheds a tear on failure, and blows sleep bubbles when resting. Clear **Animate desktop pet** to keep the current status pose still.
-
-The Go Gopher skin is an animated adaptation of the [Go gopher designed by Renée French](https://go.dev/blog/gopher), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The Settings window follows the system color scheme and previews Classic Octocat. **Size** offers 56, 80, 112, and 144 px. Octocat taps a tentacle while queued, pauses for approval, and adds a bass part when workflows run together. If one workflow fails while another is playing, Octocat winces and keeps playing. A successful set ends with a final chord and a bow. When idle, Octocat glances around, stretches, touches an ear, and waves on hover. Clear **Animate desktop pet** to keep the current pose still.
 
 ## Sign in to GitHub
 
@@ -86,7 +84,6 @@ Example `config.json`:
   "notify": true,
   "show_pet": true,
   "animate_pet": true,
-  "pet_skin": "pixel",
   "pet_size": 80,
   "auto_update": true
 }
