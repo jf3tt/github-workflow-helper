@@ -116,4 +116,4 @@ def test_piano_alternates_paw_positions_with_a_stable_instrument(art):
     frames = [art.desktop_frame("piano", frame, REFERENCE_SIZE) for frame in range(4)]
     paws = QRect(133, 147, 74, 64)
     assert all(frames[i].copy(paws) != frames[(i + 1) % 4].copy(paws) for i in range(4))
-    assert all(frame.pixelColor(249, 136).alpha() >= 250 for frame in frames)
+    assert all(frame.pixelColor(260, 170).alpha() >= 250 for frame in frames)

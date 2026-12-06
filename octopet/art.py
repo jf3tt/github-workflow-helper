@@ -37,7 +37,7 @@ class ArtStore:
         if image is None:
             return None
         # Crop the desktop padding so the icon uses the available space.
-        icon = image.copy(QRect(0, 36, 280, 264))
+        icon = image.copy(QRect(0, 30, 300, 270))
         return icon.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
     def desktop_frame(self, pose: str, frame: int, size: int) -> QImage | None:
