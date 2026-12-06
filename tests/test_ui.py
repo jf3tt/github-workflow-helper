@@ -4,6 +4,26 @@ from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from octopet import pet, ui
 
 
+def test_poller_preserves_identity_until_new_token_is_verified(qt_app, monkeypatch):
+    poller = pet.Poller(pet.Config())
+    monkeypatch.setattr(pet.GitHubClient, "login", lambda self: "octocat")
+    poller._sync_client("old-token")
+
+    def offline(self):
+        raise pet.GitHubError("Network unavailable")
+
+    monkeypatch.setattr(pet.GitHubClient, "login", offline)
+    with pytest.raises(pet.GitHubError, match="Network unavailable"):
+        poller._sync_client("new-token")
+    assert poller._login == "octocat"
+    assert poller._client.token == "old-token"
+
+    monkeypatch.setattr(pet.GitHubClient, "login", lambda self: "octocat")
+    poller._sync_client("new-token")
+    assert poller._login == "octocat"
+    assert poller._client.token == "new-token"
+
+
 def luminance(color: str) -> float:
     def channel(value: float) -> float:
         return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4

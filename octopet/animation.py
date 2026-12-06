@@ -27,6 +27,16 @@ BODY_INBETWEENS = {
 }
 
 
+CATCH_DIRECTIONS = ("right", "down_right", "down", "down_left", "left", "up_left", "up", "up_right")
+
+
+def catch_direction(dx: float, dy: float) -> str:
+    if math.hypot(dx, dy) <= 0.08:
+        return "down"
+    sector = math.floor(math.atan2(dy, dx) / (math.pi / 4) + 0.5)
+    return CATCH_DIRECTIONS[sector % len(CATCH_DIRECTIONS)]
+
+
 def inbetweens(previous: str, target: str) -> tuple[tuple[str, int], ...]:
     if target.startswith("catch_"):
         return ()

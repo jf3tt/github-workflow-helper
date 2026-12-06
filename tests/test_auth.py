@@ -17,6 +17,31 @@ def test_legacy_token_still_loads(token_file):
     assert auth.load_token() == "legacy"
 
 
+def test_fallback_replaces_stale_keyring_value(token_file, monkeypatch):
+    class Keyring:
+        token = "obsolete"
+        writable = False
+
+        def get_password(self, service, user):
+            return self.token
+
+        def set_password(self, service, user, token):
+            if not self.writable:
+                raise RuntimeError("Keyring is read-only")
+            self.token = token
+
+    keyring = Keyring()
+    monkeypatch.setattr(auth, "_keyring", lambda: keyring)
+    token_file.write_text("legacy-fallback", encoding="utf-8")
+    assert auth.load_token() == "obsolete"
+    auth.save_session(auth.Session("new-access", "refresh", 1500, "app"))
+    assert auth.load_token() == "new-access"
+    keyring.writable = True
+    assert auth.save_session(auth.Session("newer-access")) == "system keychain"
+    assert auth.load_token() == "newer-access"
+    assert not token_file.exists()
+
+
 def test_device_session_refresh_rotates_both_tokens(token_file, monkeypatch):
     def refresh(url, fields):
         assert url == auth.TOKEN_URL

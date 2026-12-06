@@ -11,6 +11,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 SPRITES = json.loads((ASSETS / "sprites.json").read_text(encoding="utf-8"))
 REFERENCE_SIZE: int = SPRITES["reference_size"]
 DESKTOP_FACE_X: float = SPRITES["desktop_face_x"]
+DESKTOP_FACE_Y: float = SPRITES["desktop_face_y"]
 EFFECTS: dict = SPRITES["effects"]
 ALIASES = {"cancelled": "sleep"}
 

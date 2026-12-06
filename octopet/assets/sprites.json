@@ -1,6 +1,7 @@
 {
   "reference_size": 320,
   "desktop_face_x": 130,
+  "desktop_face_y": 96,
   "sheets": [
     {
       "file": "cat-home-sprites.png",
@@ -23,10 +24,21 @@
     {
       "file": "cat-inbetween-sprites.png",
       "rows": [
-        ["catch_left", "catch_left", "catch_left", "catch_left"],
-        ["catch_right", "catch_right", "catch_right", "catch_right"],
+        ["catch_up_left", "catch_up_left", "catch_up_left", "catch_up_left"],
+        ["catch_up_right", "catch_up_right", "catch_up_right", "catch_up_right"],
         ["anticipation", "keys", "keys", "keys"],
         ["doze", "concern", "reach", "paw_up"]
+      ]
+    },
+    {
+      "file": "cat-cursor-sprites.png",
+      "rows": [
+        ["catch_up", "catch_up", "catch_up", "catch_up"],
+        ["catch_right", "catch_right", "catch_right", "catch_right"],
+        ["catch_down_right", "catch_down_right", "catch_down_right", "catch_down_right"],
+        ["catch_down", "catch_down", "catch_down", "catch_down"],
+        ["catch_left", "catch_left", "catch_left", "catch_left"],
+        ["catch_down_left", "catch_down_left", "catch_down_left", "catch_down_left"]
       ]
     }
   ],

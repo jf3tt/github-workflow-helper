@@ -42,11 +42,12 @@ from .animation import (
     INBETWEEN_SECONDS,
     REACTION_SECONDS,
     SETTLING_MOODS,
+    catch_direction,
     inbetweens,
     paint_effect,
     pose,
 )
-from .art import DESKTOP_FACE_X, REFERENCE_SIZE, ArtStore
+from .art import DESKTOP_FACE_X, DESKTOP_FACE_Y, REFERENCE_SIZE, ArtStore
 from .config import Config, config_path, resolve_token
 from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, run_order
 from .tracking import Performance, RunTransitions, result_mood
@@ -119,11 +120,7 @@ class Poller(QObject):
             error = ""
             try:
                 token = resolve_token(cfg)
-                if token != self._client.token:
-                    self._client = GitHubClient(token)
-                    self._login = ""
-                if token and not self._login:
-                    self._login = self._client.login()
+                self._sync_client(token)
                 if load_repos:
                     self._fetch_repositories()
                     load_repos = False
@@ -165,6 +162,15 @@ class Poller(QObject):
             base = max(cfg.poll_seconds, 120) if not self._client.token else cfg.poll_seconds
             interval = self._client.poll_interval(base)
             self._wake.wait(interval)
+
+    def _sync_client(self, token: str):
+        if token != self._client.token:
+            client = GitHubClient(token)
+            # Keep the current identity during temporary verification failures.
+            login = client.login() if token else ""
+            self._client, self._login = client, login
+        elif token and not self._login:
+            self._login = self._client.login()
 
     def _fetch_repositories(self):
         if not self._login:
@@ -400,8 +406,8 @@ class DesktopPet(QLabel):
         self._frames: dict[tuple[str, int], QPixmap] = {}
         self._inbetweens: tuple[tuple[str, int], ...] = ()
         self._hover_started: float | None = None
-        self._hover_side = "right"
-        self._catch_side = "right"
+        self._hover_direction = "right"
+        self._catch_direction = "right"
         self._catch_cycle = -1
         self._transition_started = 0.0
         self.setMouseTracking(True)
@@ -457,11 +463,14 @@ class DesktopPet(QLabel):
             self._reacted_at = time.monotonic()
             self._render_frame()
 
-    def _track_cursor(self, x: float):
-        self._hover_side = "left" if x < self.width() * DESKTOP_FACE_X / REFERENCE_SIZE else "right"
+    def _track_cursor(self, x: float, y: float):
+        self._hover_direction = catch_direction(
+            x / self.width() - DESKTOP_FACE_X / REFERENCE_SIZE,
+            y / self.height() - DESKTOP_FACE_Y / REFERENCE_SIZE,
+        )
 
     def enterEvent(self, event):
-        self._track_cursor(event.position().x())
+        self._track_cursor(event.position().x(), event.position().y())
         self._hover_started = time.monotonic()
         self._catch_cycle = -1
         self._render_frame()
@@ -478,8 +487,8 @@ class DesktopPet(QLabel):
         cycle, frame = divmod(int((now - self._hover_started) / CATCH_FRAME_SECONDS), 4)
         if cycle != self._catch_cycle:
             self._catch_cycle = cycle
-            self._catch_side = self._hover_side
-        return f"catch_{self._catch_side}", frame
+            self._catch_direction = self._hover_direction
+        return f"catch_{self._catch_direction}", frame
 
     def set_animation(self, enabled: bool):
         self._reaction = ""
@@ -570,7 +579,7 @@ class DesktopPet(QLabel):
             self._dragging = False
 
     def mouseMoveEvent(self, event):
-        self._track_cursor(event.position().x())
+        self._track_cursor(event.position().x(), event.position().y())
         if self._press is None or not event.buttons() & Qt.LeftButton:
             return
         delta = event.globalPosition().toPoint() - self._press

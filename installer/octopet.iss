@@ -40,13 +40,10 @@ RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
 english.StartAtSignIn=Start Octopet when I sign in to Windows
-russian.StartAtSignIn=Запускать Octopet при входе в Windows
 english.DesktopShortcut=Create a desktop shortcut
-russian.DesktopShortcut=Создать ярлык на рабочем столе
 
 [Tasks]
 Name: "autostart"; Description: "{cm:StartAtSignIn}"

@@ -19,6 +19,7 @@ import urllib.request
 from dataclasses import asdict, dataclass
 from threading import Lock
 
+from .config import config_path, write_text_atomically
 from .http import open_url
 
 try:
@@ -30,6 +31,7 @@ DEVICE_CODE_URL = "https://github.com/login/device/code"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
 KEYRING_SERVICE = "octopet"
 KEYRING_USER = "github-token"
+FALLBACK_PREFIX = "octopet:"
 
 
 class AuthError(Exception):
@@ -158,12 +160,17 @@ def _keyring():
 
 
 def _fallback_file():
-    from .config import config_path
-
     return config_path().with_name("token")
 
 
 def _load_secret() -> str:
+    # A failed keyring write can leave an older token in the keyring.
+    try:
+        fallback = _fallback_file().read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        fallback = ""
+    if fallback.startswith(FALLBACK_PREFIX):
+        return fallback.removeprefix(FALLBACK_PREFIX)
     kr = _keyring()
     if kr:
         try:
@@ -172,29 +179,28 @@ def _load_secret() -> str:
                 return tok
         except Exception:
             pass
-    f = _fallback_file()
-    if f.exists():
-        return f.read_text(encoding="utf-8").strip()
-    return ""
+    return fallback
 
 
 def _save_secret(token: str) -> str:
     """Returns where it was stored (for the UI)."""
+    fallback = _fallback_file()
     kr = _keyring()
     if kr:
         try:
             kr.set_password(KEYRING_SERVICE, KEYRING_USER, token)
-            return "system keychain"
         except Exception:
             pass
-    f = _fallback_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(token, encoding="utf-8")
-    try:
-        os.chmod(f, 0o600)
-    except OSError:
-        pass
-    return str(f)
+        else:
+            try:
+                fallback.unlink(missing_ok=True)
+            except OSError:
+                # Keep the preferred copy current if removal is unavailable.
+                write_text_atomically(fallback, FALLBACK_PREFIX + token)
+                return str(fallback)
+            return "system keychain"
+    write_text_atomically(fallback, FALLBACK_PREFIX + token)
+    return str(fallback)
 
 
 def _clear_secret() -> None:

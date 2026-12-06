@@ -6,7 +6,7 @@ from PySide6.QtGui import QEnterEvent, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu
 
 from octopet import pet
-from octopet.animation import EFFECT_MOODS, REACTION_SECONDS, SETTLING_MOODS, paint_effect, pose
+from octopet.animation import EFFECT_MOODS, REACTION_SECONDS, SETTLING_MOODS, catch_direction, paint_effect, pose
 from octopet.art import REFERENCE_SIZE, SPRITES, ArtStore
 from octopet.config import Config
 
@@ -90,6 +90,17 @@ def test_pet_keeps_anchor_and_uses_intermediate_frames(art, monkeypatch):
         widget.close()
 
 
+@pytest.mark.parametrize(("dx", "dy", "direction"), [
+    (0, -1, "up"), (1, -1, "up_right"), (1, 0, "right"), (1, 1, "down_right"),
+    (0, 1, "down"), (-1, 1, "down_left"), (-1, 0, "left"), (-1, -1, "up_left"),
+])
+def test_cursor_directions_have_complete_animation(art, dx, dy, direction):
+    assert catch_direction(dx, dy) == direction
+    frames = art.images[f"catch_{direction}"]
+    assert len(frames) == 4
+    assert frames[0] != frames[1] != frames[2] != frames[3]
+
+
 def test_cat_reaches_toward_cursor_and_resumes_mood_on_leave(art, monkeypatch):
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(pet, "time", SimpleNamespace(monotonic=lambda: clock.now))
@@ -100,13 +111,13 @@ def test_cat_reaches_toward_cursor_and_resumes_mood_on_leave(art, monkeypatch):
     clock.now = 0.15
     widget._render_frame()
     assert widget._displayed == ("catch_left", 1)
-    widget._track_cursor(90)
+    widget._track_cursor(90, 80)
     clock.now = 0.5
     widget._render_frame()
-    assert widget._displayed == ("catch_right", 0)
+    assert widget._displayed == ("catch_down_right", 0)
     widget.leaveEvent(pet.QEvent(pet.QEvent.Leave))
     assert widget._displayed == ("idle", 0)
-    assert widget._inbetweens == (("catch_right", 3),)
+    assert widget._inbetweens == (("catch_down_right", 3),)
     clock.now = 0.6
     widget._render_frame()
     assert not widget._inbetweens
