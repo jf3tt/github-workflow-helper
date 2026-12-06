@@ -118,13 +118,15 @@ class Poller(QObject):
                         raise
                     except GitHubError as e:
                         error = str(e)
-                current = active_run((run for batch in batches.values() for run in batch), self.hidden_runs)
-                if current is not None and self.cfg.notify:
-                    try:
-                        current.jobs = self._client.active_jobs(current)
-                    except GitHubError:
-                        # Keep reporting the run when job details are unavailable.
-                        pass
+                if self.cfg.notify:
+                    for batch in batches.values():
+                        current = active_run(batch, self.hidden_runs)
+                        if current is not None:
+                            try:
+                                current.jobs = self._client.active_jobs(current)
+                            except GitHubError:
+                                # Keep reporting this run when its job details are unavailable.
+                                pass
             except AuthRequired as e:
                 self._login, error = "", str(e)
             except GitHubError as e:
@@ -521,16 +523,21 @@ class DesktopPet(QLabel):
 class StatusToast(QWidget):
     dismissed = Signal()
 
-    def __init__(self, art: ArtStore, cfg: Config, *, live: bool = False):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        if sys.platform == "darwin":
-            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
-        self.setWindowTitle("Octopet")
-        self.setAttribute(Qt.WA_TranslucentBackground)
+    WIDTH = 284
+    LIVE_HEIGHT = 94
+
+    def __init__(self, art: ArtStore, cfg: Config, parent: QWidget | None = None):
+        self._live = parent is not None
+        flags = Qt.Widget if self._live else Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        super().__init__(parent, flags)
+        if not self._live:
+            self.setAttribute(Qt.WA_ShowWithoutActivating)
+            self.setAttribute(Qt.WA_TranslucentBackground)
+            if sys.platform == "darwin":
+                self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+            self.setWindowTitle("Octopet")
         self.setFocusPolicy(Qt.StrongFocus)
-        self._live = live
-        self.setFixedSize(284, 94 if live else 70)
+        self.setFixedSize(self.WIDTH, self.LIVE_HEIGHT if self._live else 70)
         self._dark = ui.dark_mode()
         self._apply_theme()
         outer = QVBoxLayout(self)
@@ -556,7 +563,7 @@ class StatusToast(QWidget):
         labels.addWidget(self.status)
         self.job = ui.heading("", "jobName")
         self.job.setWordWrap(False)
-        self.job.setVisible(live)
+        self.job.setVisible(self._live)
         labels.addWidget(self.job)
         layout.addLayout(labels, 1)
         close = QToolButton()
@@ -588,7 +595,7 @@ class StatusToast(QWidget):
             QLabel {{ color: {text}; background: transparent; }}
             QLabel#toastTitle {{ font-weight: bold; font-size: 13px; }}
             QToolButton {{ color: {text}; background: transparent; border: 1px solid transparent;
-                           border-radius: 6px; font-size: 19px; }}
+                           border-radius: 6px; font-size: 19px; min-height: 0; padding: 0; }}
             QToolButton:hover {{ background: {selection_color}; }}
             QToolButton:focus {{ border: 2px solid {accent}; }}
         """)
@@ -632,9 +639,10 @@ class StatusToast(QWidget):
         current = readable(run.conclusion or run.status)
         transition = f"{readable(old_status)} → {current}" if old_status else current
         name = f"{run.repo.split('/')[-1]} · {run.workflow}"
-        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.ElideRight, 180))
+        title = run.repo if self._live else name
+        self.name.setText(self.name.fontMetrics().elidedText(title, Qt.ElideRight, 180))
         self.name.setToolTip(f"{run.repo} · {run.workflow}")
-        self.status.setText(self.status.fontMetrics().elidedText(transition, Qt.ElideRight, 180))
+        summary = f"{transition} · {run.workflow}" if self._live else transition
         if run.failed or run.conclusion == "action_required":
             mood, color = "failure", "#ff7b72"
         elif run.conclusion == "success":
@@ -646,6 +654,8 @@ class StatusToast(QWidget):
         if not ui.dark_mode():
             color = {"failure": "#a22433", "success": "#246539", "running": "#815100", "idle": "#4b5a70"}[mood]
         self.status.setStyleSheet(f"color:{color}; font-weight:600")
+        self.status.setText(self.status.fontMetrics().elidedText(summary, Qt.ElideRight, 180))
+        self.status.setToolTip(summary)
         details = ""
         if self._live:
             if run.jobs is None:
@@ -669,15 +679,17 @@ class StatusToast(QWidget):
         self.refresh_skin()
         self._url = run.url
         self.setCursor(Qt.PointingHandCursor if self._url else Qt.ArrowCursor)
-        self._place()
-        if not self._live:
+        if self._live:
+            self.show()
+        else:
+            self._place()
             self._remaining = 5500
             self._timer.start(self._remaining)
-        if not self.isVisible():
-            self.show()
-            self.raise_()
-        if self.underMouse():
-            self._pause()
+            if not self.isVisible():
+                self.show()
+                self.raise_()
+            if self.underMouse():
+                self._pause()
 
     def _pause(self):
         if self._timer.isActive():
@@ -739,6 +751,103 @@ class StatusToast(QWidget):
             self.dismiss()
         else:
             super().keyPressEvent(event)
+
+
+class ActiveCards(QWidget):
+    """Stack one current workflow card per repository, with overflow scrolling."""
+
+    dismissed = Signal(object)
+    GAP = 8
+
+    def __init__(self, pet: DesktopPet, art: ArtStore, cfg: Config):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setWindowTitle("Active workflows")
+        self.setAccessibleName("Active workflows")
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        if sys.platform == "darwin":
+            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self._pet, self._art, self._cfg = pet, art, cfg
+        self._cards: dict[RunKey, StatusToast] = {}
+        self._runs: dict[RunKey, Run] = {}
+        self._placement = QTimer(self)
+        self._placement.setSingleShot(True)
+        self._placement.timeout.connect(self._place)
+        pet.installEventFilter(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._scroll = QScrollArea()
+        self._scroll.setObjectName("settingsScroll")
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        layout.addWidget(self._scroll)
+        self._body = QWidget()
+        self._body.setObjectName("settingsBody")
+        self._scroll.setWidget(self._body)
+        self._items = QVBoxLayout(self._body)
+        self._items.setContentsMargins(0, 0, 0, 0)
+        self._items.setSpacing(self.GAP)
+        self._items.setAlignment(Qt.AlignTop)
+        self.setStyleSheet(ui.window_style())
+
+    def update_runs(self, runs: list[Run]):
+        by_key = {run.key: run for run in runs}
+        for key in tuple(self._cards):
+            if key not in by_key:
+                card = self._cards.pop(key)
+                self._items.removeWidget(card)
+                card.hide()
+                card.deleteLater()
+        for index, run in enumerate(runs):
+            card = self._cards.get(run.key)
+            if card is None:
+                card = self._cards[run.key] = StatusToast(self._art, self._cfg, self._body)
+                card.dismissed.connect(lambda key=run.key: self.dismissed.emit(key))
+            if self._items.indexOf(card) != index:
+                self._items.insertWidget(index, card)
+            if self._runs.get(run.key) != run:
+                card.present(run)
+        self._runs = by_key
+        if runs:
+            self._body.setMinimumHeight(len(runs) * (StatusToast.LIVE_HEIGHT + self.GAP) - self.GAP)
+            self._place()
+            if not self.isVisible():
+                self.show()
+                self.raise_()
+        else:
+            self._placement.stop()
+            self.hide()
+
+    def refresh_skin(self):
+        for card in self._cards.values():
+            card.refresh_skin()
+
+    def eventFilter(self, watched, event):
+        if watched is self._pet and self.isVisible() and event.type() in (
+            QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide
+        ):
+            self._placement.start(0)
+        return super().eventFilter(watched, event)
+
+    def _place(self):
+        if not self._cards:
+            return
+        rect = self._pet.frameGeometry() if self._pet.isVisible() else None
+        screen = QGuiApplication.screenAt(rect.center() if rect is not None else QCursor.pos())
+        area = (screen or self._pet.screen()).availableGeometry()
+        full_height = self._body.minimumHeight()
+        if rect is None:
+            budget = max(1, area.height() - 24)
+        else:
+            above = rect.top() - area.top() - self.GAP
+            below = area.bottom() - rect.bottom() - self.GAP
+            budget = above if above >= StatusToast.LIVE_HEIGHT else max(above, below)
+        height = min(full_height, max(StatusToast.LIVE_HEIGHT, budget), area.height())
+        bar = self._scroll.verticalScrollBar().sizeHint().width() if height < full_height else 0
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn if bar else Qt.ScrollBarAlwaysOff)
+        self.resize(StatusToast.WIDTH + bar, height)
+        self.move(ui.toast_position(area, self.size(), rect))
 
 
 class SettingsDialog(QDialog):
@@ -896,7 +1005,6 @@ class Octopet(QObject):
         self._pending = deque()
         self._active_by_repo: dict[str, list[Run]] = {}
         self._hidden_active: set[RunKey] = set()
-        self._displayed_active: Run | None = None
         self._watched: list[str] = []
         self._login = ""
         self._signed_in = False
@@ -916,8 +1024,6 @@ class Octopet(QObject):
         sprites.paint_pet(painter, 2, 2, 2)
         painter.end()
         icon = QIcon(icon_pixels)
-        self.live_toast = StatusToast(self._art, cfg, live=True)
-        self.live_toast.dismissed.connect(self._dismiss_live)
         self.toast = StatusToast(self._art, cfg)
         self.toast.dismissed.connect(self._next_toast)
         self.poller = Poller(cfg)
@@ -932,8 +1038,9 @@ class Octopet(QObject):
         self.tray.setToolTip("Octopet")
         self.tray.activated.connect(self._tray_activated)
         self.pet = DesktopPet(self._art, cfg, self.menu)
-        self.live_toast.set_anchor(self.pet)
-        self.toast.set_anchor(self.pet, self.live_toast)
+        self.live_cards = ActiveCards(self.pet, self._art, cfg)
+        self.live_cards.dismissed.connect(self._dismiss_live)
+        self.toast.set_anchor(self.pet, self.live_cards)
         self._has_tray = QSystemTrayIcon.isSystemTrayAvailable()
         if self._has_tray:
             self.tray.show()
@@ -992,24 +1099,20 @@ class Octopet(QObject):
         self._next_toast()
 
     def _refresh_live(self):
-        chosen = None
+        chosen = []
         if self.cfg.notify:
-            chosen = active_run((run for group in self._active_by_repo.values() for run in group),
-                                self._hidden_active)
-        if chosen != self._displayed_active:
-            self._displayed_active = chosen
-            if chosen is None:
-                self.live_toast.hide_card()
-            else:
-                self.live_toast.present(chosen)
+            for group in self._active_by_repo.values():
+                run = active_run(group, self._hidden_active)
+                if run is not None:
+                    chosen.append(run)
+            chosen.sort(key=run_order, reverse=True)
+        self.live_cards.update_runs(chosen)
 
-    def _dismiss_live(self):
-        if self._displayed_active is not None:
-            self._hidden_active.add(self._displayed_active.key)
-            self.poller.hidden_runs = frozenset(self._hidden_active)
-            self._refresh_live()
-            if self._displayed_active is not None:
-                self.poller.refresh()
+    def _dismiss_live(self, key: RunKey):
+        self._hidden_active.add(key)
+        self.poller.hidden_runs = frozenset(self._hidden_active)
+        self._refresh_live()
+        self.poller.refresh()
 
     def _next_toast(self):
         if self._pending and not self.toast.isVisible():
@@ -1060,7 +1163,7 @@ class Octopet(QObject):
         self.cfg.pet_skin = skin
         self.pet.refresh_appearance()
         self.toast.refresh_skin()
-        self.live_toast.refresh_skin()
+        self.live_cards.refresh_skin()
         if self._settings is not None:
             self._settings.refresh_preview()
         self.cfg.save()
