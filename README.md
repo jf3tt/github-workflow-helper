@@ -2,7 +2,7 @@
 
 Octopet watches GitHub Actions in the background. When a workflow run changes status, a compact card above the desktop pet shows the repository, workflow, and transition. It follows the pet when you move it and appears below if there is no room above. Hover to pause dismissal, click the card to open the run on GitHub, or use × to dismiss it. With the pet hidden, notifications appear in the screen corner. An active workflow has a persistent card with the workflow status and current job. Close it to hide that attempt, even if its status changes. Each watched repository with an active workflow gets its own card. Cards stack above the pet and scroll when space runs out. Within a repository, the card prioritizes a running workflow, then the most recent run. Octocat plays a grand piano while workflows run.
 
-[Download Octopet for Windows](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe). Linux and macOS builds are attached to each [release](https://github.com/jf3tt/github-workflow-helper/releases/latest). They are not signed, so macOS asks you to confirm the first launch: Control-click the app and choose **Open**.
+[Download the Octopet installer for Windows](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet-setup.exe), or the [portable executable](https://github.com/jf3tt/github-workflow-helper/releases/latest/download/octopet.exe). Linux and macOS builds are attached to each [release](https://github.com/jf3tt/github-workflow-helper/releases/latest). They are not signed, so macOS asks you to confirm the first launch: Control-click the app and choose **Open**.
 
 ## Choose repositories
 
@@ -33,9 +33,11 @@ The default `repo` scope lets an OAuth App read Actions runs in private reposito
 
 ## Windows releases and updates
 
-The portable `octopet.exe` includes Python, Qt, and keyring. To start it with Windows, add a shortcut to `shell:startup`.
+The installer sets up Octopet for the current user in `%LOCALAPPDATA%\Programs\Octopet` without administrator rights. It adds a Start menu shortcut, starts Octopet when you sign in to Windows unless you clear that option, and can add a desktop shortcut. Uninstall it from **Settings → Apps**; your settings and saved sign-in stay in place.
 
-Release builds check for a newer stable GitHub release after startup and every six hours. Octopet checks the downloaded file's size and SHA-256 against GitHub's release metadata before replacing the executable and restarting. The previous executable is kept in an `.octopet-update-*` folder beside the current one. The app needs write access to its folder.
+The portable `octopet.exe` includes Python, Qt, and keyring and needs no installation. To start it with Windows, add a shortcut to `shell:startup`.
+
+Release builds check for a newer stable GitHub release after startup and every six hours. Octopet checks the downloaded file's size and SHA-256 against GitHub's release metadata before replacing the executable and restarting. The previous executable is kept in an `.octopet-update-*` folder beside the current one. The app needs write access to its folder, which the installer's location provides. After an automatic update, **Settings → Apps** may still show the version that was installed; running a newer installer updates it.
 
 If an older build reports a TLS certificate error, close it and replace its executable once with the file from the [latest release](https://github.com/jf3tt/github-workflow-helper/releases/latest). Windows release builds from v0.2.2 use the native certificate store for GitHub connections.
 
@@ -51,7 +53,13 @@ Run the Windows build from the repository root in PowerShell:
 
 The script creates `.venv-win` and writes the portable build to `dist\octopet.exe`. Pass a public GitHub repository through `-ReleaseRepo` to enable updates from that repository.
 
-The [build workflow](.github/workflows/build.yml) creates Windows, Linux, and macOS builds. To publish a release, push a stable `vX.Y.Z` tag matching the application version. GitHub Actions attaches `octopet.exe`, `octopet-linux-x64`, and `octopet-macos-arm64.zip` to the release, and embeds the repository's address in the Windows build so the installed app can find subsequent releases.
+The [build workflow](.github/workflows/build.yml) creates Windows, Linux, and macOS builds. To publish a release, push a stable `vX.Y.Z` tag matching the application version. GitHub Actions attaches `octopet-setup.exe`, `octopet.exe`, `octopet-linux-x64`, and `octopet-macos-arm64.zip` to the release, and embeds the repository's address in the Windows build so the installed app can find subsequent releases.
+
+The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/octopet.iss` after `build_windows.ps1`:
+
+```powershell
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.2.18 installer\octopet.iss
+```
 
 `tools/make_icon.py` renders `assets/octopet.ico` from the sprites in sizes from 16 to 256 px. Run it again after changing the idle pose.
 

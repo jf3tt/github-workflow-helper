@@ -2,6 +2,12 @@ name: build
 on:
   push:
     tags: ["v*"]
+    # Check packaging changes before they reach a release.
+    branches: [main]
+    paths:
+      - installer/**
+      - build_windows.ps1
+      - .github/workflows/build.yml
   workflow_dispatch:
 
 permissions:
@@ -30,6 +36,18 @@ jobs:
           }
           .\build_windows.ps1 -ClientId "$env:OCTOPET_CLIENT_ID" -ReleaseRepo "$env:GITHUB_REPOSITORY"
         shell: pwsh
+      - if: runner.os == 'Windows'
+        name: Build installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { throw "Inno Setup install failed" }
+          }
+          $version = python -c "from octopet import __version__; print(__version__)"
+          & $iscc /Qp "/DAppVersion=$version" installer\octopet.iss
+          if ($LASTEXITCODE) { throw "installer build failed" }
+        shell: pwsh
       - if: runner.os != 'Windows'
         run: |
           pip install . pyinstaller
@@ -44,7 +62,7 @@ jobs:
           mkdir package
           arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
           case "$RUNNER_OS" in
-            Windows) cp dist/octopet.exe package/octopet.exe ;;
+            Windows) cp dist/octopet.exe dist/octopet-setup.exe package/ ;;
             Linux) cp dist/octopet "package/octopet-linux-$arch" ;;
             macOS) ditto -c -k --keepParent dist/octopet.app "package/octopet-macos-$arch.zip" ;;
           esac
