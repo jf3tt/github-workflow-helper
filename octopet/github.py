@@ -6,7 +6,7 @@ import json
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from .http import open_url
@@ -14,7 +14,7 @@ from .http import open_url
 API = "https://api.github.com"
 # Polls a cached response may go unused before it is dropped.
 CACHE_POLLS = 6
-# Look for older reruns on every few polls rather than every poll.
+# Check less common active statuses every few polls.
 SUPPLEMENTAL_EVERY = 3
 # Reuse job lists this long while their run reports no change.
 JOBS_MAX_AGE = 60.0
@@ -63,7 +63,8 @@ class Run:
 
 EPOCH = datetime.min.replace(tzinfo=timezone.utc)
 # Statuses GitHub reports for runs that have not completed yet.
-ACTIVE_STATUSES = ("in_progress", "queued", "waiting", "requested", "pending")
+FAST_STATUSES = ("in_progress", "queued")
+ACTIVE_STATUSES = (*FAST_STATUSES, "waiting", "requested", "pending")
 
 
 def run_order(run: Run) -> tuple[datetime, int]:
@@ -120,7 +121,7 @@ class GitHubClient:
         self.rate_limit: int | None = None
         self.rate_reset: float | None = None
         self._blocked_until = 0.0
-        self._active: dict[str, set[int]] = {}
+        self._active: dict[str, dict[int, Run]] = {}
         self._polls = 0
         self._used: dict[str, int] = {}
         self._spent = 0
@@ -157,6 +158,8 @@ class GitHubClient:
             if e.code == 401:
                 raise AuthRequired("token expired or revoked") from e
             wait = self._rate_wait(e.code, e.headers)
+            if wait is None and e.code == 403 and self._is_secondary_limit(e):
+                wait = 60.0
             if wait is not None:
                 self._blocked_until = time.time() + wait
                 raise RateLimited(wait) from e
@@ -165,6 +168,14 @@ class GitHubClient:
             raise GitHubError(f"HTTP {e.code}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise GitHubError(f"network: {e}") from e
+
+    def _is_secondary_limit(self, error: urllib.error.HTTPError) -> bool:
+        try:
+            payload = json.loads(error.read(8192))
+        except (OSError, ValueError, TypeError):
+            return False
+        message = payload.get("message", "") if isinstance(payload, dict) else ""
+        return isinstance(message, str) and "secondary rate limit" in message.casefold()
 
     def _rate_wait(self, code: int, headers) -> float | None:
         """Seconds GitHub asks us to wait, or None if the error is not a rate limit."""
@@ -280,12 +291,12 @@ class GitHubClient:
     def watched_runs(self, repo: str) -> list[Run]:
         recent = self.runs(repo)
         known = {run.id: run for run in recent}
-        previously_active = self._active.get(repo, set())
-        unresolved = set()
-        if self.token and self._polls % SUPPLEMENTAL_EVERY == 0 and not self.low_on_quota:
+        previously_active = self._active.get(repo, {})
+        if self.token and not self.low_on_quota:
+            statuses = ACTIVE_STATUSES if self._polls % SUPPLEMENTAL_EVERY == 0 else FAST_STATUSES
             # Reruns retain their original ID and creation time, so the normal
             # recent page may omit a rerun even while other runs are active.
-            for status in ACTIVE_STATUSES:
+            for status in statuses:
                 try:
                     for run in self.runs(repo, per_page=100, status=status):
                         current = known.get(run.id)
@@ -297,17 +308,24 @@ class GitHubClient:
                     # Preserve the recent page if a supplemental request fails.
                     continue
         if self.token:
-            for run_id in previously_active - known.keys():
+            for run_id, previous in previously_active.items():
+                current = known.get(run_id)
+                if current is not None and observation_order(current) >= observation_order(previous):
+                    continue
                 path = f"/repos/{repo}/actions/runs/{run_id}"
                 try:
                     data = self._get(path)
-                    known[run_id] = self._parse_run(repo, data)
+                    observed = self._parse_run(repo, data)
+                    known[run_id] = replace(max(previous, observed, key=observation_order))
                 except (AuthRequired, RateLimited):
                     raise
                 except GitHubError as error:
-                    if not str(error).startswith("not found:"):
-                        unresolved.add(run_id)
-        self._active[repo] = {run.id for run in known.values() if run.active} | unresolved
+                    if str(error).startswith("not found:"):
+                        known.pop(run_id, None)
+                    else:
+                        # The last active snapshot still drives the card and transition tracker.
+                        known[run_id] = replace(previous)
+        self._active[repo] = {run.id: replace(run) for run in known.values() if run.active} if self.token else {}
         return list(known.values())
 
     def active_jobs(self, run: Run) -> tuple[Job, ...]:

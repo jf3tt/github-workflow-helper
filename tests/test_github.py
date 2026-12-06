@@ -1,5 +1,6 @@
 import time
 import urllib.error
+from io import BytesIO
 
 import pytest
 from conftest import at
@@ -8,6 +9,7 @@ from octopet import github
 from octopet.github import (
     ACTIVE_STATUSES,
     CACHE_POLLS,
+    FAST_STATUSES,
     SUPPLEMENTAL_EVERY,
     GitHubClient,
     GitHubError,
@@ -17,6 +19,7 @@ from octopet.github import (
     activity_order,
     run_order,
 )
+from octopet.tracking import RunTransitions
 
 
 def record(id, status="completed", conclusion="success", attempt=1, created="2026-01-01T12:00:00Z",
@@ -72,7 +75,7 @@ def test_watched_runs_finds_older_reruns_in_every_active_status():
     assert queried == set(ACTIVE_STATUSES)
 
 
-def test_supplemental_queries_run_every_few_polls():
+def test_running_and_queued_queries_run_every_poll():
     client = FakeClient()
     counts = []
     for _ in range(SUPPLEMENTAL_EVERY * 2):
@@ -81,7 +84,7 @@ def test_supplemental_queries_run_every_few_polls():
         counts.append(sum("status=" in call for call in client.calls))
         client.finish_poll()
     assert counts.count(len(ACTIVE_STATUSES)) == 2
-    assert counts.count(0) == SUPPLEMENTAL_EVERY * 2 - 2
+    assert counts.count(len(FAST_STATUSES)) == SUPPLEMENTAL_EVERY * 2 - 2
 
 
 def test_previously_active_run_is_fetched_until_it_completes():
@@ -104,7 +107,43 @@ def test_deleted_run_stops_being_tracked():
     client.watched_runs("o/r")
     client.responses = {"/repos/o/r/actions/runs/5": GitHubError("not found: /repos/o/r/actions/runs/5")}
     client.watched_runs("o/r")
-    assert client._active["o/r"] == set()
+    assert client._active["o/r"] == {}
+
+
+def test_short_rerun_of_older_workflow_is_seen_on_ordinary_poll():
+    repo_path = "/repos/o/r/actions/runs"
+    client = FakeClient()
+    client.finish_poll()
+    rerun = record(7, status="queued", conclusion=None, attempt=2, created="2025-12-01T00:00:00Z")
+    client.responses[f"{repo_path}?per_page=100&status=queued"] = {"workflow_runs": [rerun]}
+    assert [run.key for run in client.watched_runs("o/r")] == [("o/r", 7, 2)]
+    assert f"{repo_path}?per_page=100&status=waiting" not in client.calls
+
+
+def test_transient_detail_failure_preserves_old_run_and_completion_notification():
+    repo_path = "/repos/o/r/actions/runs"
+    recent = record(9, created="2026-12-06T12:00:00Z")
+    earlier = {"attempt": 2, "created": "2026-12-05T12:00:00Z"}
+    active = record(2, status="in_progress", conclusion=None, **earlier)
+    client = FakeClient({
+        f"{repo_path}?per_page=10": {"workflow_runs": [recent]},
+        f"{repo_path}?per_page=100&status=in_progress": {"workflow_runs": [active]},
+    })
+    transitions = RunTransitions()
+    assert transitions.changes("o/r", client.watched_runs("o/r")) == []
+    client.finish_poll()
+    client.responses[f"{repo_path}?per_page=100&status=in_progress"] = {"workflow_runs": []}
+    client.responses[f"{repo_path}/2"] = GitHubError("network: timeout")
+    runs = client.watched_runs("o/r")
+    assert [(run.id, run.status) for run in runs] == [(9, "completed"), (2, "in_progress")]
+    assert transitions.changes("o/r", runs) == []
+    client.finish_poll()
+    client.responses[f"{repo_path}/2"] = record(2, **earlier)
+    changes = transitions.changes("o/r", client.watched_runs("o/r"))
+    assert [(run.key, run.conclusion, status) for run, status in changes] == [
+        (("o/r", 2, 2), "success", "in_progress"),
+    ]
+    assert transitions.changes("o/r", client.watched_runs("o/r")) == []
 
 
 def test_unused_responses_are_dropped_after_a_few_polls():
@@ -176,6 +215,30 @@ def test_rate_limited_client_sends_nothing_until_the_wait_ends(monkeypatch):
         client.runs("o/r")
     assert len(sent) == 1
     assert client.poll_interval(20) >= 115
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("You have exceeded a secondary rate limit.", RateLimited),
+        ("Resource not accessible by integration", GitHubError),
+    ],
+)
+def test_forbidden_response_uses_message_to_detect_secondary_limit(message, expected, monkeypatch):
+    client = GitHubClient("token")
+    sent = []
+
+    def refuse(request, timeout):
+        sent.append(request.full_url)
+        body = BytesIO(('{"message": "' + message + '"}').encode())
+        raise urllib.error.HTTPError(github.API, 403, "Forbidden", {"X-RateLimit-Remaining": "100"}, body)
+
+    monkeypatch.setattr(github, "open_url", refuse)
+    for _ in range(2):
+        with pytest.raises(expected) as error:
+            client.runs("o/r")
+        assert type(error.value) is expected
+    assert len(sent) == (1 if expected is RateLimited else 2)
 
 
 def test_poll_interval_stretches_to_keep_quota():
