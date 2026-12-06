@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu
 
@@ -115,3 +115,23 @@ def test_pet_keeps_anchor_and_uses_intermediate_frames(art, monkeypatch):
         assert widget.pixmap().toImage() == target
     finally:
         widget.close()
+
+
+@pytest.mark.parametrize("pose,frame", [("ear", 0), ("stretch", 0), ("wave", 0), ("wave", 1)])
+def test_idle_gestures_use_the_same_face_and_pool(art, pose, frame):
+    idle = art.desktop_frame("idle", 0, 224)
+    gesture = art.desktop_frame(pose, frame, 224)
+    idle = idle.convertToFormat(gesture.format())
+    assert idle != gesture
+    for region in (QRect(44, 72, 67, 38), QRect(45, 155, 67, 22)):
+        assert idle.copy(region) == gesture.copy(region)
+
+
+def test_piano_shares_the_idle_face_and_keeps_the_instrument(art):
+    idle = art.desktop_frame("idle", 0, 224)
+    piano = art.desktop_frame("piano", 0, 224)
+    face = QRect(44, 72, 67, 38)
+    assert idle.copy(face).convertToFormat(QImage.Format_RGBA8888) == piano.copy(face).convertToFormat(
+        QImage.Format_RGBA8888
+    )
+    assert piano.pixelColor(182, 103).alpha() > idle.pixelColor(182, 103).alpha()

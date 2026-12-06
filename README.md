@@ -58,7 +58,7 @@ The [build workflow](.github/workflows/build.yml) creates Windows, Linux, and ma
 The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/octopet.iss` after `build_windows.ps1`:
 
 ```powershell
-& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.4.2 installer\octopet.iss
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.4.3 installer\octopet.iss
 ```
 
 `tools/make_icon.py` renders `assets/octopet.ico` from the sprites in sizes from 16 to 256 px. Run it again after changing the idle pose.
