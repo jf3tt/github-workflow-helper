@@ -52,9 +52,20 @@ class Run:
         return self.conclusion in ("failure", "timed_out", "startup_failure")
 
 
+EPOCH = datetime.min.replace(tzinfo=timezone.utc)
+# Statuses GitHub reports for runs that have not completed yet.
+ACTIVE_STATUSES = ("in_progress", "queued", "waiting", "requested", "pending")
+
+
 def run_order(run: Run) -> tuple[datetime, int]:
-    timestamp = (run.updated or run.started) if run.attempt > 1 else run.created
-    return timestamp or run.started or run.created or datetime.min.replace(tzinfo=timezone.utc), run.id
+    # run_started_at belongs to the latest attempt, so a rerun ranks by when it
+    # started while every run is still compared on the same, stable clock.
+    return run.started or run.created or EPOCH, run.id
+
+
+def activity_order(run: Run) -> tuple[datetime, int]:
+    """Order runs by their most recent change, such as when they completed."""
+    return run.updated or run.started or run.created or EPOCH, run.id
 
 
 def observation_order(run: Run) -> tuple[int, datetime, bool]:
@@ -90,9 +101,11 @@ class GitHubClient:
         self._cache: dict[str, object] = {}
         self.rate_remaining: int | None = None
         self._active: dict[str, set[int]] = {}
+        self._requested: set[str] = set()
 
     def _get(self, path: str):
         url = API + path
+        self._requested.add(url)
         req = urllib.request.Request(url)
         req.add_header("Accept", "application/vnd.github+json")
         req.add_header("X-GitHub-Api-Version", "2022-11-28")
@@ -122,6 +135,18 @@ class GitHubClient:
             raise GitHubError(f"HTTP {e.code}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise GitHubError(f"network: {e}") from e
+
+    def finish_poll(self):
+        """Forget cached responses for URLs this poll did not request.
+
+        Run and job URLs are unique per run, so without pruning the caches
+        would keep one entry for every run seen since the app started.
+        """
+        for url in self._cache.keys() - self._requested:
+            del self._cache[url]
+        for url in self._etag.keys() - self._requested:
+            del self._etag[url]
+        self._requested.clear()
 
     def _note_rate(self, headers):
         try:
@@ -182,7 +207,7 @@ class GitHubClient:
         if self.token:
             # Reruns retain their original ID and creation time, so the normal
             # recent page may omit a rerun even while other runs are active.
-            for status in ("in_progress", "queued"):
+            for status in ACTIVE_STATUSES:
                 try:
                     for run in self.runs(repo, per_page=100, status=status):
                         current = known.get(run.id)
@@ -195,8 +220,9 @@ class GitHubClient:
                     continue
         if self.token:
             for run_id in previously_active - known.keys():
+                path = f"/repos/{repo}/actions/runs/{run_id}"
                 try:
-                    data = self._get(f"/repos/{repo}/actions/runs/{run_id}")
+                    data = self._get(path)
                     known[run_id] = self._parse_run(repo, data)
                 except AuthRequired:
                     raise
