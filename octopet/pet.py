@@ -38,7 +38,7 @@ from . import __version__, auth, ui, updater
 from .animation import CELEBRATION_SECONDS, EFFECT_MOODS, IDLE_AFTER_SECONDS, REACTION_SECONDS, paint_effect, pose
 from .art import DESKTOP_FACE_X, REFERENCE_SIZE, ArtStore
 from .config import Config, config_path, resolve_token
-from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, run_order
+from .github import AuthRequired, GitHubClient, GitHubError, Run, RunKey, active_run, activity_order, run_order
 
 
 PET_SIZES = {
@@ -115,13 +115,16 @@ class Poller(QObject):
                     except GitHubError as e:
                         error = str(e)
                 if self.cfg.notify or self.cfg.animate_pet:
+                    # Cards need jobs for the runs they show; the pet needs them
+                    # for every active run to tell which ones await approval.
                     for batch in batches.values():
-                        current = active_run(batch, self.hidden_runs) if self.cfg.notify else None
-                        if current is None and self.cfg.animate_pet:
-                            current = active_run(batch)
-                        if current is not None:
+                        for run in batch:
+                            if not run.active or (not self.cfg.animate_pet and run.key in self.hidden_runs):
+                                continue
                             try:
-                                current.jobs = self._client.active_jobs(current)
+                                run.jobs = self._client.active_jobs(run)
+                            except AuthRequired:
+                                raise
                             except GitHubError:
                                 # Keep reporting this run when its job details are unavailable.
                                 pass
@@ -131,6 +134,7 @@ class Poller(QObject):
                 error = str(e)
             except Exception as e:
                 error = f"{type(e).__name__}: {e}"
+            self._client.finish_poll()
             if load_repos:
                 self.repositories_loaded.emit([], error)
             self.updated.emit(current_selection, watched, self._login, batches, error, bool(self._login))
@@ -478,6 +482,9 @@ class DesktopPet(QLabel):
     def _render_frame(self):
         now = time.monotonic()
         if self._reaction and now - self._reacted_at >= REACTION_SECONDS[self._reaction]:
+            if self._reaction == "finale" and self._mood == "success":
+                # Celebrate once the bow ends instead of during it.
+                self._started = now
             self._reaction = ""
         elapsed = now - (self._reacted_at if self._reaction else self._started)
         key = pose(self._mood, elapsed, self._reaction) if self._cfg.animate_pet else (self._mood, 0)
@@ -970,7 +977,12 @@ class SettingsDialog(QDialog):
     def present(self, screen):
         self.setStyleSheet(ui.window_style())
         area = screen.availableGeometry()
-        if not self.isVisible() or self.isMinimized() or not area.contains(self.frameGeometry()):
+        # Windows extends maximized and snapped frames past the work area by
+        # their invisible resize borders, so allow a small margin.
+        visible_area = area.adjusted(-16, -16, 16, 16)
+        if not self.isVisible() or self.isMinimized() or (
+            not self.isMaximized() and not visible_area.contains(self.frameGeometry())
+        ):
             self.resize(min(self.width(), max(370, area.width() - 24)),
                         min(self.height(), max(300, area.height() - 54)))
             pos = area.center() - QPoint(self.width() // 2, self.height() // 2)
@@ -1087,7 +1099,7 @@ class Octopet(QObject):
             )
         }
         running = sum(run.status == "in_progress" and run.key not in waiting_for_approval for run in active)
-        latest = max(runs, key=run_order, default=None)
+        latest = max(runs, key=activity_order, default=None)
         reaction = ""
         for run in runs:
             if run.key in self._episode and not run.active:
@@ -1097,7 +1109,10 @@ class Octopet(QObject):
         for run in active:
             self._episode.setdefault(run.key, None)
         if not active and self._episode:
-            if all(conclusion == "success" for conclusion in self._episode.values()):
+            # Runs that stopped being tracked before finishing (deleted, or their
+            # repository is no longer watched) have no result to judge.
+            finished = [conclusion for conclusion in self._episode.values() if conclusion is not None]
+            if finished and all(conclusion == "success" for conclusion in finished):
                 reaction = "finale"
             self._episode.clear()
 
